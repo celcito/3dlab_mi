@@ -1,0 +1,6 @@
+{
+  "name": "Gerador de Abridor de Latas 3D",
+  "description": "Gerador paramétrico de chaveiro abridor de latas 3D com fenda de 16x23x4mm, modelador 3D com primitivos, extrusão e operações booleanas (estilo Blender), e exportação 3MF/STL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
