@@ -21,19 +21,33 @@ import {
   AlignCenter,
   Move,
   Wrench,
+  Lightbulb,
+  Link2,
 } from 'lucide-react';
 import {
   CaseFontStyle,
   CaseShapeMode,
   CornerStyle,
+  KeychainMountHeight,
+  KeychainPosY,
+  KeychainSide,
+  KeychainStyle,
+  LedBayPosition,
+  LedBayShape,
   LidMode,
   LidType,
   NameFinish,
+  PencilCaseKeychainSettings,
+  PencilCaseLedBaySettings,
   PencilCaseProject,
   SavedPencilCaseEntry,
 } from '../../types/pencilCase';
 import {
+  DEFAULT_KEYCHAIN,
+  DEFAULT_LED_BAY,
   evenDividerPositions,
+  KEYCHAIN_PRESETS,
+  LED_BAY_PRESETS,
   PENCIL_CASE_PALETTES,
   PENCIL_CASE_SVG_PRESETS,
 } from '../../data/pencilCasePresets';
@@ -57,7 +71,7 @@ interface PencilCaseStudioProps {
   isExporting: boolean;
 }
 
-type SectionKey = 'projects' | 'alerts' | 'name' | 'icon' | 'shape' | 'corners' | 'dims' | 'colors';
+type SectionKey = 'projects' | 'alerts' | 'name' | 'icon' | 'shape' | 'corners' | 'dims' | 'led' | 'keychain' | 'colors';
 
 const FONT_OPTIONS: { id: CaseFontStyle; label: string; sampleClass: string }[] = [
   { id: 'rounded', label: 'Arredondada', sampleClass: 'font-extrabold tracking-wide' },
@@ -116,6 +130,8 @@ export const PencilCaseStudio: React.FC<PencilCaseStudioProps> = ({
     shape: false,
     corners: false,
     dims: false,
+    led: false,
+    keychain: false,
     colors: false,
   });
   const [svgError, setSvgError] = useState<string | null>(null);
@@ -144,6 +160,32 @@ export const PencilCaseStudio: React.FC<PencilCaseStudioProps> = ({
 
   const toggleSection = (key: SectionKey) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const ledBay = project.ledBay ?? DEFAULT_LED_BAY;
+
+  const updateLedBay = (patch: Partial<PencilCaseLedBaySettings>) => {
+    setProject((prev) => ({
+      ...prev,
+      ledBay: {
+        ...DEFAULT_LED_BAY,
+        ...(prev.ledBay || {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const keychain = project.keychain ?? DEFAULT_KEYCHAIN;
+
+  const updateKeychain = (patch: Partial<PencilCaseKeychainSettings>) => {
+    setProject((prev) => ({
+      ...prev,
+      keychain: {
+        ...DEFAULT_KEYCHAIN,
+        ...(prev.keychain || {}),
+        ...patch,
+      },
+    }));
   };
 
   const updateName = <K extends keyof PencilCaseProject['name']>(
@@ -285,9 +327,9 @@ export const PencilCaseStudio: React.FC<PencilCaseStudioProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col md:flex-row h-full overflow-hidden bg-slate-950">
-      {/* Left Sidebar Controls */}
-      <aside className="w-full md:w-[375px] lg:w-[395px] h-[50vh] md:h-full bg-slate-950 border-b md:border-b-0 md:border-r border-slate-800 flex flex-col shrink-0 overflow-hidden">
+    <div className="flex-1 flex flex-col-reverse md:flex-row-reverse h-full overflow-hidden bg-slate-950">
+      {/* Right Sidebar Controls */}
+      <aside className="w-full md:w-[375px] lg:w-[395px] h-[50vh] md:h-full bg-slate-950 border-t md:border-t-0 md:border-l border-slate-800 flex flex-col shrink-0 overflow-hidden">
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
           {/* Compact Header */}
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
@@ -1315,7 +1357,414 @@ export const PencilCaseStudio: React.FC<PencilCaseStudioProps> = ({
             )}
           </section>
 
-          {/* 7. Tampa & Paleta de Cores */}
+          {/* 7. Luz LED Opcional (Compartimento Inferior) */}
+          <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <button
+              onClick={() => toggleSection('led')}
+              className="w-full px-3 py-2.5 flex items-center justify-between text-left hover:bg-slate-800/60 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 text-xs font-bold text-white">
+                <Lightbulb className="w-3.5 h-3.5 text-sky-400" />
+                <span>Luz LED (Base)</span>
+                {ledBay.enabled && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[9px] font-black uppercase">
+                    Ativo
+                  </span>
+                )}
+              </span>
+              {openSections.led ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+
+            {openSections.led && (
+              <div className="px-3 pb-3 pt-2 space-y-3 border-t border-slate-800/70">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-[11px] font-bold text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ledBay.enabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        updateLedBay({ enabled: checked });
+                        if (checked) {
+                          setCameraView('bottom');
+                        }
+                      }}
+                      className="accent-sky-400 rounded"
+                    />
+                    <span>Adicionar encaixe LED embaixo</span>
+                  </label>
+                  <button
+                    onClick={() => setCameraView('bottom')}
+                    className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-bold border border-slate-700 cursor-pointer shrink-0"
+                  >
+                    Ver por Baixo
+                  </button>
+                </div>
+
+                {ledBay.enabled && (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {LED_BAY_PRESETS.map((preset) => {
+                        const isMatch =
+                          ledBay.shape === preset.patch.shape &&
+                          ledBay.length === preset.patch.length &&
+                          ledBay.depth === preset.patch.depth;
+                        return (
+                          <button
+                            key={preset.id}
+                            onClick={() => updateLedBay(preset.patch)}
+                            className={`p-1.5 rounded-lg border text-center cursor-pointer transition-colors ${
+                              isMatch
+                                ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold leading-tight">{preset.label}</div>
+                            <div className="text-[9px] opacity-75">{preset.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'round', label: 'Redondo (Disco)' },
+                          { id: 'rect', label: 'Retangular (Barra)' },
+                        ] as { id: LedBayShape; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          onClick={() => updateLedBay({ shape: opt.id })}
+                          className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                            ledBay.shape === opt.id
+                              ? 'bg-sky-400 text-slate-950 border-sky-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <SliderRow
+                      label={ledBay.shape === 'round' ? 'Diâmetro da Luz' : 'Comprimento'}
+                      value={ledBay.length}
+                      min={18}
+                      max={90}
+                      step={1}
+                      display={`${ledBay.length} mm`}
+                      onChange={(v) => updateLedBay({ length: v })}
+                    />
+
+                    {ledBay.shape === 'rect' && (
+                      <SliderRow
+                        label="Largura da Barra"
+                        value={ledBay.width}
+                        min={14}
+                        max={58}
+                        step={1}
+                        display={`${ledBay.width} mm`}
+                        onChange={(v) => updateLedBay({ width: v })}
+                      />
+                    )}
+
+                    <SliderRow
+                      label="Profundidade"
+                      value={ledBay.depth}
+                      min={5}
+                      max={16}
+                      step={0.5}
+                      display={`${ledBay.depth.toFixed(1)} mm`}
+                      onChange={(v) => updateLedBay({ depth: v })}
+                    />
+
+                    <SliderRow
+                      label="Folga de Encaixe"
+                      value={ledBay.clearance}
+                      min={0.1}
+                      max={0.6}
+                      step={0.05}
+                      display={`${ledBay.clearance.toFixed(2)} mm`}
+                      onChange={(v) => updateLedBay({ clearance: v })}
+                    />
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-semibold text-slate-400">Posição na Base</span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'left', label: 'Esquerda' },
+                            { id: 'center', label: 'Centro' },
+                            { id: 'right', label: 'Direita' },
+                          ] as { id: LedBayPosition; label: string }[]
+                        ).map((pos) => (
+                          <button
+                            key={pos.id}
+                            onClick={() => updateLedBay({ position: pos.id })}
+                            className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              ledBay.position === pos.id
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={ledBay.wireSlot}
+                          onChange={(e) => updateLedBay({ wireSlot: e.target.checked })}
+                          className="accent-sky-400 rounded"
+                        />
+                        <span>Canal frontal p/ fio ou botão</span>
+                      </label>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={ledBay.showPreview}
+                            onChange={(e) => updateLedBay({ showPreview: e.target.checked })}
+                            className="accent-sky-400 rounded"
+                          />
+                          <span>Prévia acesa (não exportada)</span>
+                        </label>
+                        {ledBay.showPreview && (
+                          <input
+                            type="color"
+                            value={ledBay.previewColor}
+                            onChange={(e) => updateLedBay({ previewColor: e.target.value })}
+                            className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                            title="Cor da luz na prévia"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-[10px] text-slate-500 leading-relaxed">
+                      Inclui 4 travas internas por pressão e recorte lateral para retirar a luz com facilidade na troca de bateria. A altura interna dos lápis é mantida intacta.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 8. Furo de Chaveiro na Lateral */}
+          <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <button
+              onClick={() => toggleSection('keychain')}
+              className="w-full px-3 py-2.5 flex items-center justify-between text-left hover:bg-slate-800/60 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 text-xs font-bold text-white">
+                <Link2 className="w-3.5 h-3.5 text-teal-400" />
+                <span>Chaveiro (Lateral)</span>
+                {keychain.enabled && (
+                  <span className="px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 text-[9px] font-black uppercase">
+                    Ativo
+                  </span>
+                )}
+              </span>
+              {openSections.keychain ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+
+            {openSections.keychain && (
+              <div className="px-3 pb-3 pt-2 space-y-3 border-t border-slate-800/70">
+                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={keychain.enabled}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      updateKeychain({ enabled: checked });
+                      if (checked) {
+                        setCameraView('iso');
+                      }
+                    }}
+                    className="accent-teal-400 rounded"
+                  />
+                  <span>Adicionar furo de chaveiro embutido</span>
+                </label>
+
+                {keychain.enabled && (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {KEYCHAIN_PRESETS.map((preset) => {
+                        const isMatch =
+                          keychain.style === preset.patch.style &&
+                          keychain.holeDiameter === preset.patch.holeDiameter &&
+                          keychain.rimThickness === preset.patch.rimThickness;
+                        return (
+                          <button
+                            key={preset.id}
+                            onClick={() => updateKeychain(preset.patch)}
+                            className={`p-1.5 rounded-lg border text-center cursor-pointer transition-colors ${
+                              isMatch
+                                ? 'bg-teal-500/20 border-teal-400 text-teal-200'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold leading-tight">{preset.label}</div>
+                            <div className="text-[9px] opacity-75">{preset.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-semibold text-slate-400">Lateral do Estojo</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'left', label: 'Esquerda (-X)' },
+                            { id: 'right', label: 'Direita (+X)' },
+                          ] as { id: KeychainSide; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            onClick={() => updateKeychain({ side: opt.id })}
+                            className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              keychain.side === opt.id
+                                ? 'bg-teal-400 text-slate-950 border-teal-300'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {project.lidType === 'slide' && keychain.side === 'right' && (
+                        <p className="text-[10px] text-amber-300/90 leading-snug pt-0.5">
+                          No modo Slide, a argola direita fica posicionada abaixo do trilho para não bloquear a saída da tampa.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-semibold text-slate-400">Posição na Lateral</span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'front', label: 'Frente' },
+                            { id: 'center', label: 'Centro' },
+                            { id: 'back', label: 'Trás' },
+                          ] as { id: KeychainPosY; label: string }[]
+                        ).map((pos) => (
+                          <button
+                            key={pos.id}
+                            onClick={() => updateKeychain({ posY: pos.id })}
+                            className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              keychain.posY === pos.id
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-semibold text-slate-400">Altura na Parede</span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'bottom', label: 'Base (Z=0)' },
+                            { id: 'middle', label: 'Meio' },
+                            { id: 'top', label: 'Topo' },
+                          ] as { id: KeychainMountHeight; label: string }[]
+                        ).map((h) => (
+                          <button
+                            key={h.id}
+                            onClick={() => updateKeychain({ mountHeight: h.id })}
+                            className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              keychain.mountHeight === h.id
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {h.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'round', label: 'Redonda' },
+                          { id: 'teardrop', label: 'Gota Reforçada' },
+                        ] as { id: KeychainStyle; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          onClick={() => updateKeychain({ style: opt.id })}
+                          className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                            keychain.style === opt.id
+                              ? 'bg-teal-400 text-slate-950 border-teal-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <SliderRow
+                      label="Diâmetro do Furo"
+                      value={keychain.holeDiameter}
+                      min={3.0}
+                      max={10.0}
+                      step={0.5}
+                      display={`${keychain.holeDiameter.toFixed(1)} mm`}
+                      onChange={(v) => updateKeychain({ holeDiameter: v })}
+                    />
+
+                    <SliderRow
+                      label="Borda / Parede da Argola"
+                      value={keychain.rimThickness}
+                      min={2.2}
+                      max={7.0}
+                      step={0.2}
+                      display={`${keychain.rimThickness.toFixed(1)} mm`}
+                      onChange={(v) => updateKeychain({ rimThickness: v })}
+                    />
+
+                    <SliderRow
+                      label="Espessura (Altura Z)"
+                      value={keychain.thickness}
+                      min={3.0}
+                      max={10.0}
+                      step={0.2}
+                      display={`${keychain.thickness.toFixed(1)} mm`}
+                      onChange={(v) => updateKeychain({ thickness: v })}
+                    />
+
+                    <p className="text-[10px] text-slate-500 leading-relaxed">
+                      Na posição <strong>Base (Z=0)</strong> a argola imprime apoiada na mesa sem suportes; em Meio/Topo ela ganha reforço inclinado de 45° automaticamente.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 9. Tampa & Paleta de Cores */}
           <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
             <button
               onClick={() => toggleSection('colors')}

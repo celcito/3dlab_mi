@@ -1,9 +1,87 @@
 import {
+  PencilCaseKeychainSettings,
+  PencilCaseLedBaySettings,
   PencilCasePalette,
   PencilCaseProject,
   PencilCaseSvgPreset,
   PencilCaseTemplate,
 } from '../types/pencilCase';
+
+export const DEFAULT_LED_BAY: PencilCaseLedBaySettings = {
+  enabled: false,
+  shape: 'round',
+  length: 32,
+  width: 24,
+  depth: 8,
+  clearance: 0.25,
+  position: 'center',
+  wireSlot: true,
+  previewColor: '#38BDF8',
+  showPreview: true,
+};
+
+export const LED_BAY_PRESETS: {
+  id: string;
+  label: string;
+  desc: string;
+  patch: Partial<PencilCaseLedBaySettings>;
+}[] = [
+  {
+    id: 'cr2032',
+    label: 'Disco 32mm',
+    desc: 'Puck CR2032',
+    patch: { shape: 'round', length: 32, width: 32, depth: 8, clearance: 0.25 },
+  },
+  {
+    id: 'mini-puck',
+    label: 'Mini 26mm',
+    desc: 'Botão LED',
+    patch: { shape: 'round', length: 26, width: 26, depth: 7, clearance: 0.25 },
+  },
+  {
+    id: 'led-bar',
+    label: 'Barra LED',
+    desc: '50×24×8mm',
+    patch: { shape: 'rect', length: 50, width: 24, depth: 8, clearance: 0.25 },
+  },
+];
+
+export const DEFAULT_KEYCHAIN: PencilCaseKeychainSettings = {
+  enabled: false,
+  side: 'left',
+  posY: 'center',
+  mountHeight: 'bottom',
+  style: 'round',
+  holeDiameter: 5.5,
+  rimThickness: 3.8,
+  thickness: 4.8,
+};
+
+export const KEYCHAIN_PRESETS: {
+  id: string;
+  label: string;
+  desc: string;
+  patch: Partial<PencilCaseKeychainSettings>;
+}[] = [
+  {
+    id: 'ring',
+    label: 'Argola',
+    desc: 'Furo 4.5mm',
+    patch: { style: 'round', holeDiameter: 4.5, rimThickness: 3.2, thickness: 4.0 },
+  },
+  {
+    id: 'carabiner',
+    label: 'Mosquetão',
+    desc: 'Furo 6.5mm',
+    patch: { style: 'round', holeDiameter: 6.5, rimThickness: 4.0, thickness: 5.5 },
+  },
+  {
+    id: 'lanyard',
+    label: 'Cordão',
+    desc: 'Gota 5.0mm',
+    patch: { style: 'teardrop', holeDiameter: 5.0, rimThickness: 3.6, thickness: 4.8 },
+  },
+];
 
 export const PENCIL_CASE_PALETTES: PencilCasePalette[] = [
   {
@@ -175,6 +253,8 @@ export const DEFAULT_PENCIL_CASE_PROJECT: PencilCaseProject = {
     svgRotationDeg: 0,
   },
   showSideGrips: true,
+  ledBay: { ...DEFAULT_LED_BAY },
+  keychain: { ...DEFAULT_KEYCHAIN },
 };
 
 export const PENCIL_CASE_TEMPLATES: PencilCaseTemplate[] = [

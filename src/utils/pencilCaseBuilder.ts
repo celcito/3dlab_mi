@@ -30,6 +30,10 @@ export interface PencilCaseBuildResult {
   hingeAxisZ: number;
   hasLid: boolean;
   lidType: PencilCaseProject['lidType'];
+  hasLedBay: boolean;
+  ledBayHeight: number;
+  ledPreviewCenter?: { x: number; y: number; z: number };
+  hasKeychain: boolean;
   bounds: { minX: number; maxX: number; minY: number; maxY: number };
 }
 
@@ -466,6 +470,254 @@ function buildSlideScallopedSideSkirtShape(
   return shape;
 }
 
+function buildLedPocketLoopCCW(
+  cx: number,
+  cy: number,
+  halfL: number,
+  halfW: number,
+  isRound: boolean,
+  addPryNotch: boolean
+): THREE.Vector2[] {
+  const pts: THREE.Vector2[] = [];
+  const notchDepth = addPryNotch ? 2.8 : 0;
+  const notchHalfAngle = 0.24; // ~±14° for round pry notch
+  const notchHalfW = Math.min(3.8, halfW * 0.42);
+
+  if (isRound) {
+    const r = Math.min(halfL, halfW);
+    const segs = 64;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2; // 0..2π CCW starting at +X
+      const wrapped = a > Math.PI ? a - Math.PI * 2 : a;
+      let extra = 0;
+      if (addPryNotch && Math.abs(wrapped) < notchHalfAngle) {
+        extra = notchDepth * Math.cos((wrapped / notchHalfAngle) * Math.PI * 0.5);
+      }
+      pts.push(new THREE.Vector2(cx + Math.cos(a) * (r + extra), cy + Math.sin(a) * (r + extra)));
+    }
+    return pts;
+  }
+
+  // Rounded rectangle CCW starting at bottom-left tangent
+  const r = Math.min(4, halfL * 0.3, halfW * 0.35);
+  const arcSegs = 8;
+  const pushArc = (ox: number, oy: number, startA: number, endA: number) => {
+    for (let i = 0; i <= arcSegs; i++) {
+      const a = startA + (endA - startA) * (i / arcSegs);
+      pts.push(new THREE.Vector2(ox + Math.cos(a) * r, oy + Math.sin(a) * r));
+    }
+  };
+
+  pushArc(cx + halfL - r, cy - halfW + r, -Math.PI * 0.5, 0);
+  if (addPryNotch) {
+    pts.push(new THREE.Vector2(cx + halfL, cy - notchHalfW));
+    pts.push(new THREE.Vector2(cx + halfL + notchDepth, cy - notchHalfW * 0.55));
+    pts.push(new THREE.Vector2(cx + halfL + notchDepth, cy + notchHalfW * 0.55));
+    pts.push(new THREE.Vector2(cx + halfL, cy + notchHalfW));
+  }
+  pushArc(cx + halfL - r, cy + halfW - r, 0, Math.PI * 0.5);
+  pushArc(cx - halfL + r, cy + halfW - r, Math.PI * 0.5, Math.PI);
+  pushArc(cx - halfL + r, cy - halfW + r, Math.PI, Math.PI * 1.5);
+  return pts;
+}
+
+function buildLedPocketHoleCW(loopCCW: THREE.Vector2[]): THREE.Path {
+  const path = new THREE.Path();
+  if (loopCCW.length < 3) return path;
+  const cw = [...loopCCW].reverse();
+  path.moveTo(cw[0].x, cw[0].y);
+  for (let i = 1; i < cw.length; i++) {
+    path.lineTo(cw[i].x, cw[i].y);
+  }
+  path.closePath();
+  return path;
+}
+
+/**
+ * Ensures the outer boundary points are ordered CCW and splices an open front (-Y) wire/switch slot
+ * merging seamlessly into the LED pocket cavity. Returns null if a clean splice isn't possible.
+ */
+function buildOuterWithOpenFrontSlotShape(
+  outerShape: THREE.Shape,
+  cx: number,
+  cy: number,
+  pocketLoopCCW: THREE.Vector2[],
+  slotHalfW: number
+): THREE.Shape | null {
+  const rawPts = outerShape.getPoints(160);
+  if (rawPts.length < 6 || pocketLoopCCW.length < 6) return null;
+  const outerCCW = THREE.ShapeUtils.area(rawPts) >= 0 ? rawPts : [...rawPts].reverse();
+
+  // Remove duplicate closing point if present
+  const pts = outerCCW.filter((p, idx) => {
+    if (idx === 0) return true;
+    return p.distanceToSquared(outerCCW[idx - 1]) > 1e-6;
+  });
+  if (pts.length > 2 && pts[0].distanceToSquared(pts[pts.length - 1]) < 1e-6) {
+    pts.pop();
+  }
+
+  const findFrontCrossing = (targetX: number): { edgeIdx: number; y: number } | null => {
+    let best: { edgeIdx: number; y: number } | null = null;
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      if (a.y > cy && b.y > cy) continue;
+      if ((a.x <= targetX && b.x >= targetX) || (b.x <= targetX && a.x >= targetX)) {
+        const dx = b.x - a.x;
+        if (Math.abs(dx) < 1e-6) continue;
+        const t = (targetX - a.x) / dx;
+        if (t < 0 || t > 1) continue;
+        const y = a.y + (b.y - a.y) * t;
+        if (y < cy - 2 && (!best || y < best.y)) {
+          best = { edgeIdx: i, y };
+        }
+      }
+    }
+    return best;
+  };
+
+  const leftX = cx - slotHalfW;
+  const rightX = cx + slotHalfW;
+  const leftHit = findFrontCrossing(leftX);
+  const rightHit = findFrontCrossing(rightX);
+  if (!leftHit || !rightHit) return null;
+
+  // Walk CCW pocket loop reversed (CW) so material stays to the left of the edge
+  const pocketCW = [...pocketLoopCCW].reverse();
+  const findBottomIdx = (targetX: number) => {
+    let bestIdx = 0;
+    let bestScore = Infinity;
+    for (let i = 0; i < pocketCW.length; i++) {
+      const p = pocketCW[i];
+      if (p.y > cy) continue;
+      const score = Math.abs(p.x - targetX) + (p.y - cy) * 0.08;
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  const pStartIdx = findBottomIdx(leftX);
+  const pEndIdx = findBottomIdx(rightX);
+
+  const pStartPt = pocketCW[pStartIdx];
+  const pEndPt = pocketCW[pEndIdx];
+  if (leftHit.y >= pStartPt.y - 0.8 || rightHit.y >= pEndPt.y - 0.8) {
+    return null;
+  }
+
+  // Reorder outer CCW loop starting immediately after leftHit.edgeIdx, verify rightHit comes before wrapping
+  const n = pts.length;
+  const ordered: THREE.Vector2[] = [];
+  ordered.push(new THREE.Vector2(leftX, leftHit.y));
+
+  // Walk pocket CW from pStartIdx -> pEndIdx (passing left -> top -> right)
+  let idx = pStartIdx;
+  let guard = 0;
+  while (guard++ <= pocketCW.length) {
+    ordered.push(pocketCW[idx]);
+    if (idx === pEndIdx) break;
+    idx = (idx + 1) % pocketCW.length;
+  }
+
+  ordered.push(new THREE.Vector2(rightX, rightHit.y));
+
+  // Continue around outer CCW boundary from rightHit.edgeIdx + 1 back to leftHit.edgeIdx
+  let outerIdx = (rightHit.edgeIdx + 1) % n;
+  const stopIdx = leftHit.edgeIdx;
+  let outerGuard = 0;
+  while (outerGuard++ <= n) {
+    ordered.push(pts[outerIdx]);
+    if (outerIdx === stopIdx) break;
+    outerIdx = (outerIdx + 1) % n;
+  }
+
+  if (ordered.length < 10) return null;
+  const shape = new THREE.Shape();
+  shape.moveTo(ordered[0].x, ordered[0].y);
+  for (let i = 1; i < ordered.length; i++) {
+    shape.lineTo(ordered[i].x, ordered[i].y);
+  }
+  shape.closePath();
+  return shape;
+}
+
+function sampleXRangeFromPts(
+  pts: THREE.Vector2[],
+  yQuery: number
+): [number, number] | null {
+  if (pts.length < 3) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    if ((a.y <= yQuery && b.y >= yQuery) || (b.y <= yQuery && a.y >= yQuery)) {
+      const dy = b.y - a.y;
+      if (Math.abs(dy) < 1e-6) {
+        if (a.x < minX) minX = a.x;
+        if (a.x > maxX) maxX = a.x;
+        if (b.x < minX) minX = b.x;
+        if (b.x > maxX) maxX = b.x;
+      } else {
+        const t = (yQuery - a.y) / dy;
+        if (t >= 0 && t <= 1) {
+          const x = a.x + (b.x - a.x) * t;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+    }
+  }
+  return minX <= maxX ? [minX, maxX] : null;
+}
+
+/**
+ * Builds a 2D keychain lug shape centered at the hole (0, 0), always pointing outward toward +X
+ * and extending back toward -X by `embedLen` to overlap solidly into the side wall.
+ * Mirror via rotation.z = Math.PI when mounting on the left (-X) side.
+ */
+function buildKeychainLugShape(
+  holeR: number,
+  outerR: number,
+  style: 'round' | 'teardrop',
+  embedLen: number
+): THREE.Shape {
+  const shape = new THREE.Shape();
+  const rootHalfY = style === 'teardrop' ? outerR * 1.32 : outerR;
+  const segs = 28;
+
+  // CCW outer loop: bottom-left wall root -> outward semicircle -> top-left wall root
+  shape.moveTo(-embedLen, -rootHalfY);
+  if (style === 'teardrop') {
+    shape.lineTo(-outerR * 0.2, -outerR);
+  } else {
+    shape.lineTo(0, -outerR);
+  }
+  for (let i = 1; i < segs; i++) {
+    const a = -Math.PI * 0.5 + (i / segs) * Math.PI; // -90° -> +90°
+    shape.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+  }
+  if (style === 'teardrop') {
+    shape.lineTo(-outerR * 0.2, outerR);
+  } else {
+    shape.lineTo(0, outerR);
+  }
+  shape.lineTo(-embedLen, rootHalfY);
+  shape.closePath();
+
+  // CW circular hole centered at (0, 0)
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, Math.max(1.2, holeR), 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  return shape;
+}
+
 export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBuildResult {
   const group = new THREE.Group();
   group.name = 'PencilCaseRoot';
@@ -596,6 +848,7 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
 
   const wallStartZ = Math.max(0.5, floorT - 0.5);
   const wallHeight = Math.max(8, (isSlide ? slideLidBottomZ : baseH) - wallStartZ);
+  let slideFloorShape: THREE.Shape | null = null;
 
   if (isSlide) {
     const hw = slideHw;
@@ -611,6 +864,7 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
           slideScallopEndAmp
         )
       : buildSlideRoundedRectShape(hw, hh, slideOuterR, slideCornerIsChamfer);
+    slideFloorShape = floorShape;
     const curveSegs = slideOuterR > 0 ? 24 : 1;
 
     // 1. Flat rounded/chamfered/scalloped floor slab locked at Z = 0.0mm
@@ -973,30 +1227,50 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
     });
   }
 
-  // 6. Optional ergonomic side grip ribs (keep +X entry mouth clear in slide mode; skip on scalloped outer waves)
+  // 6. Optional ergonomic side grip ribs (contour-hugging on every shape; keep +X entry mouth clear in slide mode; skip on scalloped slide)
   if (showSideGrips && !slideIsScallop) {
     const gripCount = 4;
     const gripSpacing = Math.min(10, actualWidth * 0.14);
-    const gripLen = Math.min(actualLength * 0.14, 16);
     const gripR = 1.1;
-    const usableH = isSlide ? Math.max(10, slideLidBottomZ - floorT - 2.0) : baseH - floorT;
-    const gripGeo = new THREE.CapsuleGeometry(gripR, Math.max(6, usableH * 0.55), 6, 12);
+    const gripEmbed = 0.45; // embeds 0.45mm center inside real wall so 1.1mm capsule fuses 1.55mm deep and protrudes 0.65mm
+    const usableH = isSlide ? Math.max(10, slideLidBottomZ - floorT - 2.0) : Math.max(10, baseH - floorT - 1.5);
+    const gripBodyH = Math.max(5, usableH * 0.56);
+    const gripGeo = new THREE.CapsuleGeometry(gripR, gripBodyH, 6, 12);
     gripGeo.rotateX(Math.PI * 0.5);
 
+    const gripOuterPts = (isSlide && slideFloorShape ? slideFloorShape : outerShape).getPoints(200);
+    const centerY = (effectiveBounds.minY + effectiveBounds.maxY) * 0.5;
+    const halfSpanY = Math.max(6, (effectiveBounds.maxY - effectiveBounds.minY) * 0.5);
     const sides = isSlide ? [-1] : [-1, 1];
+
     for (const side of sides) {
-      const xAnchor = side * (actualLength * 0.5 - 1.0);
       for (let g = 0; g < gripCount; g++) {
-        const yOff = (g - (gripCount - 1) * 0.5) * gripSpacing * 0.72;
+        const yOff = centerY + (g - (gripCount - 1) * 0.5) * gripSpacing * 0.72;
         const maxGripY = isSlide
           ? Math.max(0, slideHh - slideOuterR - 3.5)
-          : actualWidth * 0.35;
-        if (Math.abs(yOff) > maxGripY) continue;
+          : halfSpanY * 0.68;
+        if (Math.abs(yOff - centerY) > maxGripY) continue;
+
+        // Sample across the rib's full width (±0.85mm) and take the most inward wall X
+        // so the capsule ALWAYS seats solidly into the actual outer contour (name_contour, SVG, pill, scallop)
+        const hits = [
+          sampleXRangeFromPts(gripOuterPts, yOff - 0.85),
+          sampleXRangeFromPts(gripOuterPts, yOff),
+          sampleXRangeFromPts(gripOuterPts, yOff + 0.85),
+        ].filter((r): r is [number, number] => r !== null);
+
+        if (hits.length === 0) continue;
+        const wallX =
+          side < 0
+            ? Math.max(...hits.map((h) => h[0]))
+            : Math.min(...hits.map((h) => h[1]));
+        const xAnchor = wallX - side * gripEmbed;
+
         const gMesh = new THREE.Mesh(gripGeo, dividerMat);
-        gMesh.scale.set(1, 1, Math.min(1, gripLen / 12));
         gMesh.position.set(xAnchor, yOff, floorT + usableH * 0.5);
-        gMesh.rotation.z = Math.PI * 0.5;
         gMesh.name = `SideGrip_${side > 0 ? 'R' : 'L'}_${g + 1}`;
+        gMesh.castShadow = true;
+        gMesh.receiveShadow = true;
         baseGroup.add(gMesh);
         baseMeshes.push(gMesh);
       }
@@ -1035,6 +1309,338 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
       baseTextMesh.castShadow = true;
       baseGroup.add(baseTextMesh);
       nameMeshes.push(baseTextMesh);
+    }
+  }
+
+  // 7b. Optional Snap-Fit LED Light Compartment Plinth directly underneath Z = 0
+  const ledCfg = project.ledBay;
+  const hasLedBay = Boolean(ledCfg?.enabled);
+  const ledBayHeight = hasLedBay && ledCfg
+    ? Math.max(5.4, Math.min(18, ledCfg.depth + 0.4))
+    : 0;
+  let ledPreviewCenter: { x: number; y: number; z: number } | undefined;
+
+  if (hasLedBay && ledCfg) {
+    // Lift entire upper pencil case so Z = 0.0mm remains strictly the flat bottom of the LED plinth
+    baseGroup.children.forEach((child) => {
+      child.position.z += ledBayHeight;
+    });
+
+    const ledOuterShape = isSlide && slideFloorShape ? slideFloorShape : outerShape;
+    const isRoundLed = ledCfg.shape === 'round';
+    const ledClear = Math.max(0.1, Math.min(0.6, ledCfg.clearance));
+    const maxSafeHalfX = Math.max(8, actualLength * 0.5 - 6);
+    const maxSafeHalfY = Math.max(7, actualWidth * 0.5 - 5);
+
+    const rawPocketHalfL = Math.max(6, ledCfg.length * 0.5) + ledClear;
+    const rawPocketHalfW =
+      Math.max(6, (isRoundLed ? ledCfg.length : ledCfg.width) * 0.5) + ledClear;
+    const pocketHalfL = Math.min(rawPocketHalfL, maxSafeHalfX);
+    const pocketHalfW = isRoundLed
+      ? Math.min(rawPocketHalfL, maxSafeHalfX, maxSafeHalfY)
+      : Math.min(rawPocketHalfW, maxSafeHalfY);
+
+    const maxOffsetX = Math.max(0, (actualLength - pocketHalfL * 2) * 0.28);
+    const pocketX =
+      ledCfg.position === 'left'
+        ? -maxOffsetX
+        : ledCfg.position === 'right'
+          ? maxOffsetX
+          : 0;
+
+    let pocketY = 0;
+    if (!isSlide) {
+      const yRange = sampleOuterYRange(pocketX);
+      if (yRange) {
+        pocketY = (yRange[0] + yRange[1]) * 0.5;
+      }
+    }
+
+    const pocketLoopCCW = buildLedPocketLoopCCW(
+      pocketX,
+      pocketY,
+      pocketHalfL,
+      pocketHalfW,
+      isRoundLed,
+      true
+    );
+    const pocketHoleCW = buildLedPocketHoleCW(pocketLoopCCW);
+    const slotHalfW = 2.8;
+    const slotH = Math.min(4.6, Math.max(2.6, ledBayHeight - 1.8));
+    const ledCurveSegs = isSlide ? (slideOuterR > 0 ? 24 : 1) : 24;
+    const overlapTop = 0.65;
+
+    const slottedLowerShape = ledCfg.wireSlot
+      ? buildOuterWithOpenFrontSlotShape(
+          ledOuterShape,
+          pocketX,
+          pocketY,
+          pocketLoopCCW,
+          slotHalfW
+        )
+      : null;
+
+    if (slottedLowerShape) {
+      // Lower slotted skirt with real open front U-channel for cable or mini switch
+      const lowGeo = new THREE.ExtrudeGeometry(slottedLowerShape, {
+        depth: slotH + 0.15,
+        bevelEnabled: false,
+        curveSegments: ledCurveSegs,
+      });
+      const lowMesh = new THREE.Mesh(lowGeo, baseMat);
+      lowMesh.name = 'LedBayOuterRim_Lower';
+      lowMesh.castShadow = true;
+      lowMesh.receiveShadow = true;
+      baseGroup.add(lowMesh);
+      baseMeshes.push(lowMesh);
+
+      // Upper closed rim bridging over the wire slot and uniting into BaseFloor
+      const upShape = ledOuterShape.clone();
+      upShape.holes = [pocketHoleCW];
+      const upGeo = new THREE.ExtrudeGeometry(upShape, {
+        depth: ledBayHeight + overlapTop - slotH,
+        bevelEnabled: false,
+        curveSegments: ledCurveSegs,
+      });
+      upGeo.translate(0, 0, slotH);
+      const upMesh = new THREE.Mesh(upGeo, baseMat);
+      upMesh.name = 'LedBayOuterRim';
+      upMesh.castShadow = true;
+      upMesh.receiveShadow = true;
+      baseGroup.add(upMesh);
+      baseMeshes.push(upMesh);
+    } else {
+      // Solid perimeter plinth with bottom-open LED pocket and pry notch
+      const rimShape = ledOuterShape.clone();
+      rimShape.holes = [pocketHoleCW];
+      const rimGeo = new THREE.ExtrudeGeometry(rimShape, {
+        depth: ledBayHeight + overlapTop,
+        bevelEnabled: false,
+        curveSegments: ledCurveSegs,
+      });
+      const rimMesh = new THREE.Mesh(rimGeo, baseMat);
+      rimMesh.name = 'LedBayOuterRim';
+      rimMesh.castShadow = true;
+      rimMesh.receiveShadow = true;
+      baseGroup.add(rimMesh);
+      baseMeshes.push(rimMesh);
+    }
+
+    // 4 Zero-support beveled snap-fit retention clips near the bottom pocket mouth (Z = 0..2.8mm)
+    // Cross-section in (Y inward, Z height): flush with rim at base/top, smooth 0.72mm inward catch at Z=1.1..1.7mm
+    const clipProtrusion = 0.72;
+    const clipBackEmbed = 1.1;
+    const clipWidth = Math.min(6.4, pocketHalfL * 0.46);
+    const clipProfile = new THREE.Shape();
+    clipProfile.moveTo(-clipBackEmbed, 0);
+    clipProfile.lineTo(0.05, 0);
+    clipProfile.lineTo(clipProtrusion, 1.05);
+    clipProfile.lineTo(clipProtrusion, 1.65);
+    clipProfile.lineTo(0.05, 2.75);
+    clipProfile.lineTo(-clipBackEmbed, 2.75);
+    clipProfile.closePath();
+
+    // Extrude along local X (width), centered at x=0, y=0 = pocket wall inner face
+    const clipGeo = new THREE.ExtrudeGeometry(clipProfile, {
+      depth: clipWidth,
+      bevelEnabled: false,
+      curveSegments: 1,
+    });
+    const clipBasis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(0, -1, 0), // profile X (+inward) -> local -Y (pointing toward pocket center)
+      new THREE.Vector3(0, 0, 1),  // profile Y (+Z height) -> local +Z
+      new THREE.Vector3(-1, 0, 0)  // extrude depth -> local -X (det = +1, outward normals)
+    );
+    clipGeo.applyMatrix4(clipBasis);
+    clipGeo.translate(clipWidth * 0.5, 0, 0);
+
+    const clipDefs: { x: number; y: number; rotZ: number }[] = isRoundLed
+      ? [
+          // 45°, 135°, 225°, 315°: exact opposing pairs, completely clear of front wire slot (270°) and +X pry notch (0°)
+          {
+            x: pocketX + Math.cos(Math.PI * 0.25) * pocketHalfL,
+            y: pocketY + Math.sin(Math.PI * 0.25) * pocketHalfW,
+            rotZ: -Math.PI * 0.25,
+          },
+          {
+            x: pocketX + Math.cos(Math.PI * 0.75) * pocketHalfL,
+            y: pocketY + Math.sin(Math.PI * 0.75) * pocketHalfW,
+            rotZ: Math.PI * 0.25,
+          },
+          {
+            x: pocketX + Math.cos(Math.PI * 1.25) * pocketHalfL,
+            y: pocketY + Math.sin(Math.PI * 1.25) * pocketHalfW,
+            rotZ: Math.PI * 0.75,
+          },
+          {
+            x: pocketX + Math.cos(Math.PI * 1.75) * pocketHalfL,
+            y: pocketY + Math.sin(Math.PI * 1.75) * pocketHalfW,
+            rotZ: -Math.PI * 0.75,
+          },
+        ]
+      : [
+          { x: pocketX - pocketHalfL * 0.48, y: pocketY + pocketHalfW, rotZ: 0 },
+          { x: pocketX + pocketHalfL * 0.48, y: pocketY + pocketHalfW, rotZ: 0 },
+          { x: pocketX - pocketHalfL * 0.48, y: pocketY - pocketHalfW, rotZ: Math.PI },
+          { x: pocketX + pocketHalfL * 0.48, y: pocketY - pocketHalfW, rotZ: Math.PI },
+        ];
+
+    clipDefs.forEach((def, idx) => {
+      const clipMesh = new THREE.Mesh(clipGeo, dividerMat);
+      clipMesh.position.set(def.x, def.y, 0.05);
+      clipMesh.rotation.z = def.rotZ;
+      clipMesh.name = `LedSnapClip_${idx + 1}`;
+      baseGroup.add(clipMesh);
+      baseMeshes.push(clipMesh);
+    });
+
+    const previewZ = Math.max(2.0, ledBayHeight * 0.5);
+    ledPreviewCenter = { x: pocketX, y: pocketY, z: previewZ };
+
+    // Non-exported glowing preview module (excluded from STL, 3MF & PLA metrics via isHelper)
+    if (ledCfg.showPreview) {
+      const modH = Math.max(3.2, ledBayHeight - 1.4);
+      const glowColor = new THREE.Color(ledCfg.previewColor || '#38BDF8');
+      const ledPreviewMat = new THREE.MeshStandardMaterial({
+        color: glowColor,
+        emissive: glowColor,
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.88,
+      });
+
+      let ledPreviewGeo: THREE.BufferGeometry;
+      if (isRoundLed) {
+        const modR = Math.max(4, pocketHalfL - ledClear - 0.2);
+        ledPreviewGeo = new THREE.CylinderGeometry(modR, modR, modH, 36);
+        ledPreviewGeo.rotateX(Math.PI * 0.5);
+      } else {
+        const modHL = Math.max(5, pocketHalfL - ledClear - 0.2);
+        const modHW = Math.max(4, pocketHalfW - ledClear - 0.2);
+        const modShape = buildSlideRoundedRectShape(modHL, modHW, Math.min(3.5, modHW * 0.3), false);
+        ledPreviewGeo = new THREE.ExtrudeGeometry(modShape, {
+          depth: modH,
+          bevelEnabled: false,
+          curveSegments: 12,
+        });
+        ledPreviewGeo.translate(0, 0, -modH * 0.5);
+      }
+
+      const ledPreviewMesh = new THREE.Mesh(ledPreviewGeo, ledPreviewMat);
+      ledPreviewMesh.position.set(pocketX, pocketY, 0.7 + modH * 0.5);
+      ledPreviewMesh.name = 'LedLightPreview';
+      ledPreviewMesh.userData.isHelper = true;
+      baseGroup.add(ledPreviewMesh);
+    }
+  }
+
+  // 7c. Optional Built-in Side Keychain Hole Lug (built after LED lift so 'bottom' stays flush on Z = 0)
+  const kcCfg = project.keychain;
+  const hasKeychain = Boolean(kcCfg?.enabled);
+
+  if (hasKeychain && kcCfg) {
+    const holeR = Math.max(1.5, Math.min(5.0, kcCfg.holeDiameter * 0.5));
+    const rimT = Math.max(2.2, Math.min(8.0, kcCfg.rimThickness));
+    const outerR = holeR + rimT;
+    const lugThick = Math.max(3.0, Math.min(10.0, kcCfg.thickness));
+    const sideSign: -1 | 1 = kcCfg.side === 'left' ? -1 : 1;
+
+    const kcOuterSource = isSlide && slideFloorShape ? slideFloorShape : outerShape;
+    const kcOuterPts = kcOuterSource.getPoints(160);
+    const maxSafeY = Math.max(
+      0,
+      actualWidth * 0.5 - outerR - (isSlide ? Math.max(2, slideOuterR * 0.65) : 6)
+    );
+    const anchorY =
+      kcCfg.posY === 'front'
+        ? -maxSafeY
+        : kcCfg.posY === 'back'
+          ? maxSafeY
+          : 0;
+
+    const xRange = sampleXRangeFromPts(kcOuterPts, anchorY);
+    const fallbackWallX = sideSign < 0 ? effectiveBounds.minX : effectiveBounds.maxX;
+    const wallX = xRange ? (sideSign < 0 ? xRange[0] : xRange[1]) : fallbackWallX;
+
+    const neckGap = 1.0;
+    const wallOverlap = Math.min(2.2, wallT * 0.72);
+    const embedLen = outerR + neckGap + wallOverlap;
+    const holeCenterX = wallX + sideSign * (outerR + neckGap);
+
+    const upperBaseH = isSlide ? slideH : baseH;
+    const totalBaseH = upperBaseH + ledBayHeight;
+    const maxLugTopZ = isSlide
+      ? slideLidBottomZ + ledBayHeight - 1.2
+      : totalBaseH - 1.2;
+
+    let lugZ = 0;
+    if (kcCfg.mountHeight === 'middle') {
+      lugZ = Math.max(0, Math.min(maxLugTopZ - lugThick, (totalBaseH - lugThick) * 0.5));
+    } else if (kcCfg.mountHeight === 'top') {
+      lugZ = Math.max(0, maxLugTopZ - lugThick);
+    }
+
+    const lugShape = buildKeychainLugShape(holeR, outerR, kcCfg.style, embedLen);
+    const lugGeo = new THREE.ExtrudeGeometry(lugShape, {
+      depth: Math.max(2.0, lugThick - 0.5),
+      bevelEnabled: true,
+      bevelThickness: 0.25,
+      bevelSize: 0.2,
+      bevelSegments: 2,
+      curveSegments: 24,
+    });
+    lugGeo.computeBoundingBox();
+    if (lugGeo.boundingBox) {
+      lugGeo.translate(0, 0, -lugGeo.boundingBox.min.z);
+    }
+    const lugMesh = new THREE.Mesh(lugGeo, dividerMat);
+    lugMesh.name = 'KeychainLug';
+    lugMesh.position.set(holeCenterX, anchorY, lugZ);
+    if (sideSign < 0) {
+      lugMesh.rotation.z = Math.PI;
+    }
+    lugMesh.castShadow = true;
+    lugMesh.receiveShadow = true;
+    baseGroup.add(lugMesh);
+    baseMeshes.push(lugMesh);
+
+    // Zero-support 45° triangular gusset underneath whenever the keychain lug is raised above Z=0
+    if (lugZ > 0.4) {
+      const reachX = outerR * 0.85 + neckGap;
+      const dropZ = Math.min(lugZ, reachX * 1.15);
+      const gussetW = Math.min(outerR * 1.1, Math.max(4.5, outerR * 0.85));
+      const gShape = new THREE.Shape();
+      gShape.moveTo(-wallOverlap, 0);
+      gShape.lineTo(reachX, 0);
+      gShape.lineTo(-wallOverlap, -dropZ);
+      gShape.closePath();
+
+      // Extrude along local Y (width), centered at Y=0; basis det = +1
+      const gGeo = new THREE.ExtrudeGeometry(gShape, {
+        depth: gussetW,
+        bevelEnabled: false,
+        curveSegments: 1,
+      });
+      const gBasis = new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(1, 0, 0),  // shape X -> local +X (outward)
+        new THREE.Vector3(0, 0, 1),  // shape Y -> local +Z (vertical)
+        new THREE.Vector3(0, -1, 0)  // extrude depth -> local -Y (det = +1)
+      );
+      gGeo.applyMatrix4(gBasis);
+      gGeo.translate(0, gussetW * 0.5, 0);
+
+      const gussetMesh = new THREE.Mesh(gGeo, baseMat);
+      gussetMesh.name = 'KeychainGusset';
+      gussetMesh.position.set(wallX, anchorY, lugZ + 0.35);
+      if (sideSign < 0) {
+        gussetMesh.rotation.z = Math.PI;
+      }
+      gussetMesh.castShadow = true;
+      gussetMesh.receiveShadow = true;
+      baseGroup.add(gussetMesh);
+      baseMeshes.push(gussetMesh);
     }
   }
 
@@ -1362,22 +1968,24 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
     }
 
     // Attach lid inside pivot group for clean hinge/slide animation
+    const effectiveHingeAxisZ = hingeAxisZ + ledBayHeight;
     if (effectiveLidType === 'hinge') {
-      lidPivotGroup.position.set(0, hingeAxisY, hingeAxisZ);
+      lidPivotGroup.position.set(0, hingeAxisY, effectiveHingeAxisZ);
       lidGroup.position.set(0, -hingeAxisY, 0);
     } else if (isSlide) {
-      lidPivotGroup.position.set(0, 0, slideLidBottomZ + effectiveClearance);
+      lidPivotGroup.position.set(0, 0, slideLidBottomZ + effectiveClearance + ledBayHeight);
       lidGroup.position.set(0, 0, 0);
     } else {
-      lidPivotGroup.position.set(0, 0, baseH + 0.15);
+      lidPivotGroup.position.set(0, 0, baseH + 0.15 + ledBayHeight);
       lidGroup.position.set(0, 0, 0);
     }
     lidPivotGroup.add(lidGroup);
     group.add(lidPivotGroup);
   }
 
-  const lidClosedZ = isSlide ? slideLidBottomZ + effectiveClearance : baseH + 0.15;
-  const lidExplodedZ = (isSlide ? slideH : baseH) + 28;
+  const effectiveHingeAxisZ = hingeAxisZ + ledBayHeight;
+  const lidClosedZ = (isSlide ? slideLidBottomZ + effectiveClearance : baseH + 0.15) + ledBayHeight;
+  const lidExplodedZ = (isSlide ? slideH : baseH) + ledBayHeight + 28;
 
   // Set initial lid pose according to lidMode & lidType
   if (hasLid) {
@@ -1386,10 +1994,10 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
         lidPivotGroup.position.set(0, hingeAxisY, lidExplodedZ);
         lidPivotGroup.rotation.set(0, 0, 0);
       } else if (lidMode === 'open') {
-        lidPivotGroup.position.set(0, hingeAxisY, hingeAxisZ);
+        lidPivotGroup.position.set(0, hingeAxisY, effectiveHingeAxisZ);
         lidPivotGroup.rotation.set(-Math.PI * 0.58, 0, 0);
       } else {
-        lidPivotGroup.position.set(0, hingeAxisY, hingeAxisZ);
+        lidPivotGroup.position.set(0, hingeAxisY, effectiveHingeAxisZ);
         lidPivotGroup.rotation.set(0, 0, 0);
       }
     } else if (isSlide) {
@@ -1430,14 +2038,18 @@ export function buildPencilCase3DModel(project: PencilCaseProject): PencilCaseBu
     actualWidth,
     innerMinX,
     innerMaxX,
-    baseHeight: isSlide ? slideH : baseH,
+    baseHeight: (isSlide ? slideH : baseH) + ledBayHeight,
     lidHeight: isSlide ? slideLidT : lidH,
     lidClosedZ,
     lidExplodedZ,
     hingeAxisY,
-    hingeAxisZ,
+    hingeAxisZ: effectiveHingeAxisZ,
     hasLid,
     lidType: effectiveLidType,
+    hasLedBay,
+    ledBayHeight,
+    ledPreviewCenter,
+    hasKeychain,
     bounds: effectiveBounds,
   };
 }

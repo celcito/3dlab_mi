@@ -172,8 +172,10 @@ export const PencilCaseProjectsPanel: React.FC<PencilCaseProjectsPanelProps> = (
                         ? 'Slide'
                         : entry.project.lidType === 'hinge'
                           ? 'Dobradiça'
-                          : 'Encaixe'}{' '}
-                      • {entry.project.dimensions.compartments} comp. • {dateStr}
+                          : 'Encaixe'}
+                      {entry.project.ledBay?.enabled ? ' • LED' : ''}
+                      {entry.project.keychain?.enabled ? ' • Chaveiro' : ''} •{' '}
+                      {entry.project.dimensions.compartments} comp. • {dateStr}
                     </div>
                   </div>
                 </button>

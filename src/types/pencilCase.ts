@@ -75,6 +75,42 @@ export interface PencilCaseSvgSettings {
   svgRotationDeg: number; // 0, 90, 180, 270
 }
 
+export type LedBayShape = 'round' | 'rect';
+
+export type LedBayPosition = 'left' | 'center' | 'right';
+
+export interface PencilCaseLedBaySettings {
+  enabled: boolean;
+  shape: LedBayShape;
+  length: number;       // diameter when round, X length when rect (mm)
+  width: number;        // Y width when rect (mm)
+  depth: number;        // cavity height for the LED module (mm)
+  clearance: number;    // snap-fit tolerance around LED (mm)
+  position: LedBayPosition;
+  wireSlot: boolean;    // open channel toward front edge for cable/switch
+  previewColor: string; // translucent glow color for 3D preview only
+  showPreview: boolean; // show non-exported glowing LED preview inside pocket
+}
+
+export type KeychainSide = 'left' | 'right';
+
+export type KeychainPosY = 'back' | 'center' | 'front';
+
+export type KeychainMountHeight = 'bottom' | 'middle' | 'top';
+
+export type KeychainStyle = 'round' | 'teardrop';
+
+export interface PencilCaseKeychainSettings {
+  enabled: boolean;
+  side: KeychainSide;
+  posY: KeychainPosY;
+  mountHeight: KeychainMountHeight;
+  style: KeychainStyle;
+  holeDiameter: number; // inner diameter of keychain hole (mm)
+  rimThickness: number; // radial wall thickness around hole (mm)
+  thickness: number;    // Z height of keychain lug (mm)
+}
+
 export interface PencilCaseProject {
   shapeMode: CaseShapeMode;
   cornerStyle: CornerStyle;
@@ -86,6 +122,8 @@ export interface PencilCaseProject {
   colors: PencilCaseColors;
   svg: PencilCaseSvgSettings;
   showSideGrips: boolean;
+  ledBay?: PencilCaseLedBaySettings;
+  keychain?: PencilCaseKeychainSettings;
 }
 
 export interface PencilCasePalette {

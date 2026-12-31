@@ -10,6 +10,8 @@ import {
   Layers,
   Eye,
   Move,
+  Lightbulb,
+  Ruler,
 } from 'lucide-react';
 import { LidMode, PencilCaseProject } from '../../types/pencilCase';
 import {
@@ -21,7 +23,7 @@ import {
   PencilCasePrintMetrics,
 } from '../../utils/pencilCaseMetrics';
 
-export type CaseCameraView = 'iso' | 'top' | 'side' | 'name';
+export type CaseCameraView = 'iso' | 'top' | 'side' | 'bottom' | 'name';
 
 interface PencilCaseViewer3DProps {
   project: PencilCaseProject;
@@ -86,6 +88,18 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const buildRef = useRef<PencilCaseBuildResult | null>(null);
+  const bedMeshRef = useRef<THREE.Mesh | null>(null);
+  const ledPointLightRef = useRef<THREE.PointLight | null>(null);
+  const dimGroupRef = useRef<THREE.Group | null>(null);
+  const dimAnchorsRef = useRef<{
+    w: THREE.Vector3;
+    d: THREE.Vector3;
+    h: THREE.Vector3;
+  } | null>(null);
+  const labelWRef = useRef<HTMLDivElement | null>(null);
+  const labelDRef = useRef<HTMLDivElement | null>(null);
+  const labelHRef = useRef<HTMLDivElement | null>(null);
+  const showDimensionsRef = useRef<boolean>(true);
   const projectRef = useRef<PencilCaseProject>(project);
   const lidModeRef = useRef<LidMode>(project.lidMode);
   const autoRotateRef = useRef<boolean>(false);
@@ -123,6 +137,12 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
 
   const [autoRotate, setAutoRotate] = useState(false);
   const [wireframe, setWireframe] = useState(false);
+  const [showDimensions, setShowDimensions] = useState(true);
+  const [outerDims, setOuterDims] = useState({
+    width: project.dimensions.length,
+    depth: project.dimensions.width,
+    height: project.dimensions.height + (project.lidMode === 'none' ? 0 : project.dimensions.lidHeight),
+  });
   const [hoverLabel, setHoverLabel] = useState<string | null>(null);
   const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
   const [liveDims, setLiveDims] = useState({
@@ -136,6 +156,18 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
   useEffect(() => {
     autoRotateRef.current = autoRotate;
   }, [autoRotate]);
+
+  useEffect(() => {
+    showDimensionsRef.current = showDimensions;
+    if (dimGroupRef.current) {
+      dimGroupRef.current.visible = showDimensions;
+    }
+    if (!showDimensions) {
+      if (labelWRef.current) labelWRef.current.style.opacity = '0';
+      if (labelDRef.current) labelDRef.current.style.opacity = '0';
+      if (labelHRef.current) labelHRef.current.style.opacity = '0';
+    }
+  }, [showDimensions]);
 
   useEffect(() => {
     wireframeRef.current = wireframe;
@@ -180,6 +212,13 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
         theta: -Math.PI * 0.5,
         phi: Math.PI * 0.48,
         target: new THREE.Vector3(0, 0, centerZ),
+      };
+    } else if (cameraView === 'bottom') {
+      targetSphericalRef.current = {
+        radius: Math.max(210, baseSpan * 1.25),
+        theta: -Math.PI * 0.42,
+        phi: Math.PI * 0.84,
+        target: new THREE.Vector3(0, 0, 4),
       };
     } else if (cameraView === 'name') {
       targetSphericalRef.current = {
@@ -275,6 +314,12 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
     bedMesh.position.z = -0.15;
     bedMesh.receiveShadow = true;
     scene.add(bedMesh);
+    bedMeshRef.current = bedMesh;
+
+    const ledPointLight = new THREE.PointLight('#38bdf8', 0, 120, 1.8);
+    ledPointLight.position.set(0, 0, -10);
+    scene.add(ledPointLight);
+    ledPointLightRef.current = ledPointLight;
 
     const grid = new THREE.GridHelper(250, 25, '#334155', '#1e293b');
     grid.rotation.x = Math.PI * 0.5;
@@ -450,7 +495,7 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
           s.target.addScaledVector(up, dy * panScale);
         } else {
           s.theta -= dx * 0.008;
-          s.phi = Math.max(0.06, Math.min(Math.PI * 0.495, s.phi - dy * 0.008));
+          s.phi = Math.max(0.06, Math.min(Math.PI * 0.94, s.phi - dy * 0.008));
         }
         return;
       }
@@ -565,12 +610,15 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
         s.target.z + s.radius * Math.cos(s.phi)
       );
       camera.lookAt(s.target);
+      if (bedMeshRef.current) {
+        bedMeshRef.current.visible = camera.position.z >= -0.5;
+      }
 
       // Smoothly animate lid pivot according to lidType & lidMode
       const built = buildRef.current;
       if (built && built.hasLid) {
         const mode = lidModeRef.current;
-        const type = projectRef.current.lidType;
+        const type = built.lidType;
         let goalX = 0;
         let goalY = 0;
         let goalZ = built.lidClosedZ;
@@ -623,6 +671,28 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
       }
 
       renderer.render(scene, camera);
+
+      // Project 3D CAD dimension label positions directly onto DOM (zero React re-renders per frame)
+      if (showDimensionsRef.current && dimAnchorsRef.current) {
+        const anchors = dimAnchorsRef.current;
+        const viewW = renderer.domElement.clientWidth;
+        const viewH = renderer.domElement.clientHeight;
+        const projectOne = (pos: THREE.Vector3, el: HTMLDivElement | null) => {
+          if (!el) return;
+          const p = pos.clone().project(camera);
+          if (p.z < -1 || p.z > 1) {
+            el.style.opacity = '0';
+            return;
+          }
+          const sx = (p.x * 0.5 + 0.5) * viewW;
+          const sy = (-p.y * 0.5 + 0.5) * viewH;
+          el.style.transform = `translate(-50%, -50%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+          el.style.opacity = '1';
+        };
+        projectOne(anchors.w, labelWRef.current);
+        projectOne(anchors.d, labelDRef.current);
+        projectOne(anchors.h, labelHRef.current);
+      }
     };
 
     rafId = requestAnimationFrame(animate);
@@ -641,6 +711,18 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
         scene.remove(buildRef.current.group);
         disposeObjectTree(buildRef.current.group);
         buildRef.current = null;
+      }
+      if (dimGroupRef.current) {
+        scene.remove(dimGroupRef.current);
+        dimGroupRef.current.traverse((obj) => {
+          const line = obj as THREE.LineSegments;
+          if (line.geometry) line.geometry.dispose();
+          if (line.material) {
+            const mats = Array.isArray(line.material) ? line.material : [line.material];
+            mats.forEach((m) => m.dispose());
+          }
+        });
+        dimGroupRef.current = null;
       }
 
       bedGeo.dispose();
@@ -690,6 +772,118 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
 
       scene.add(next.group);
       buildRef.current = next;
+      next.group.updateMatrixWorld(true);
+
+      // Compute exact outer bounding box (excluding helpers) for viewport dimension lines & labels
+      const baseBox = new THREE.Box3();
+      next.baseMeshes.forEach((m) => {
+        if (m.visible && !m.userData?.isHelper) {
+          baseBox.expandByObject(m);
+        }
+      });
+      const minX = baseBox.isEmpty() ? next.bounds.minX : baseBox.min.x;
+      const maxX = baseBox.isEmpty() ? next.bounds.maxX : baseBox.max.x;
+      const minY = baseBox.isEmpty() ? next.bounds.minY : baseBox.min.y;
+      const maxY = baseBox.isEmpty() ? next.bounds.maxY : baseBox.max.y;
+      const closedTotalZ = next.hasLid
+        ? Math.max(next.baseHeight, next.lidClosedZ + next.lidTopLocalZ)
+        : next.baseHeight;
+
+      const measuredW = Math.max(1, Math.round(maxX - minX));
+      const measuredD = Math.max(1, Math.round(maxY - minY));
+      const measuredH = Math.max(1, Math.round(closedTotalZ));
+      setOuterDims({ width: measuredW, depth: measuredD, height: measuredH });
+
+      // Rebuild crisp CAD dimension guide lines
+      if (dimGroupRef.current) {
+        scene.remove(dimGroupRef.current);
+        dimGroupRef.current.traverse((obj) => {
+          const line = obj as THREE.LineSegments;
+          if (line.geometry) line.geometry.dispose();
+          if (line.material) {
+            const mats = Array.isArray(line.material) ? line.material : [line.material];
+            mats.forEach((m) => m.dispose());
+          }
+        });
+      }
+
+      const dimGroup = new THREE.Group();
+      dimGroup.userData.isHelper = true;
+      dimGroup.visible = showDimensionsRef.current;
+
+      const makeDimLine = (pts: THREE.Vector3[], color: string) => {
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        const mat = new THREE.LineBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const seg = new THREE.LineSegments(geo, mat);
+        seg.userData.isHelper = true;
+        return seg;
+      };
+
+      const pad = 12;
+      const tick = 3;
+      const lineZ = 0.4;
+      const xLineY = minY - pad;
+      const yLineX = maxX + pad;
+      const zLineX = minX - pad;
+      const zLineY = minY - 2;
+
+      // Largura (X) - emerald
+      dimGroup.add(
+        makeDimLine(
+          [
+            new THREE.Vector3(minX, xLineY, lineZ),
+            new THREE.Vector3(maxX, xLineY, lineZ),
+            new THREE.Vector3(minX, minY - 2, lineZ),
+            new THREE.Vector3(minX, xLineY - tick, lineZ),
+            new THREE.Vector3(maxX, minY - 2, lineZ),
+            new THREE.Vector3(maxX, xLineY - tick, lineZ),
+          ],
+          '#34d399'
+        )
+      );
+
+      // Profundidade (Y) - amber
+      dimGroup.add(
+        makeDimLine(
+          [
+            new THREE.Vector3(yLineX, minY, lineZ),
+            new THREE.Vector3(yLineX, maxY, lineZ),
+            new THREE.Vector3(maxX + 2, minY, lineZ),
+            new THREE.Vector3(yLineX + tick, minY, lineZ),
+            new THREE.Vector3(maxX + 2, maxY, lineZ),
+            new THREE.Vector3(yLineX + tick, maxY, lineZ),
+          ],
+          '#fbbf24'
+        )
+      );
+
+      // Altura (Z) - pink
+      dimGroup.add(
+        makeDimLine(
+          [
+            new THREE.Vector3(zLineX, zLineY, 0.1),
+            new THREE.Vector3(zLineX, zLineY, closedTotalZ),
+            new THREE.Vector3(minX - 2, zLineY, 0.1),
+            new THREE.Vector3(zLineX - tick, zLineY, 0.1),
+            new THREE.Vector3(minX - 2, zLineY, closedTotalZ),
+            new THREE.Vector3(zLineX - tick, zLineY, closedTotalZ),
+          ],
+          '#f472b6'
+        )
+      );
+
+      scene.add(dimGroup);
+      dimGroupRef.current = dimGroup;
+      dimAnchorsRef.current = {
+        w: new THREE.Vector3((minX + maxX) * 0.5, xLineY - 2, lineZ),
+        d: new THREE.Vector3(yLineX + 2, (minY + maxY) * 0.5, lineZ),
+        h: new THREE.Vector3(zLineX - 2, zLineY, closedTotalZ * 0.5),
+      };
+
       const dims = {
         length: Math.round(next.actualLength),
         width: Math.round(next.actualWidth),
@@ -705,6 +899,20 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
         ...next.iconMeshes,
       ];
       setPrintMetrics(computePencilCasePrintMetrics(allMeshes));
+      if (ledPointLightRef.current) {
+        const led = project.ledBay;
+        if (next.hasLedBay && led?.showPreview && next.ledPreviewCenter) {
+          ledPointLightRef.current.color.set(led.previewColor || '#38bdf8');
+          ledPointLightRef.current.intensity = 220;
+          ledPointLightRef.current.position.set(
+            next.ledPreviewCenter.x,
+            next.ledPreviewCenter.y,
+            -12
+          );
+        } else {
+          ledPointLightRef.current.intensity = 0;
+        }
+      }
       onDimensionsComputed?.({ length: dims.length, width: dims.width });
     }, 35);
 
@@ -729,6 +937,29 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
     <div className="relative w-full h-full bg-slate-950 select-none overflow-hidden">
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
+      {/* Projected 3D CAD Dimension Labels */}
+      <div
+        ref={labelWRef}
+        style={{ opacity: 0 }}
+        className="absolute top-0 left-0 pointer-events-none px-2 py-0.5 rounded-md bg-slate-900/95 border border-emerald-400/70 text-[10px] font-mono font-bold text-emerald-300 shadow-lg whitespace-nowrap will-change-transform"
+      >
+        Largura: {outerDims.width} mm
+      </div>
+      <div
+        ref={labelDRef}
+        style={{ opacity: 0 }}
+        className="absolute top-0 left-0 pointer-events-none px-2 py-0.5 rounded-md bg-slate-900/95 border border-amber-400/70 text-[10px] font-mono font-bold text-amber-300 shadow-lg whitespace-nowrap will-change-transform"
+      >
+        Profundidade: {outerDims.depth} mm
+      </div>
+      <div
+        ref={labelHRef}
+        style={{ opacity: 0 }}
+        className="absolute top-0 left-0 pointer-events-none px-2 py-0.5 rounded-md bg-slate-900/95 border border-pink-400/70 text-[10px] font-mono font-bold text-pink-300 shadow-lg whitespace-nowrap will-change-transform"
+      >
+        Altura: {outerDims.height} mm
+      </div>
+
       {/* Top-left: Technical live badge */}
       <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2 pointer-events-none">
         <div className="bg-slate-900/95 border border-slate-700/80 rounded-xl px-3 py-1.5 text-[11px] font-semibold text-slate-200 flex items-center gap-2 shadow-lg">
@@ -736,6 +967,18 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
           <span>{shapeLabelMap[project.shapeMode]}</span>
           <span className="text-slate-500">•</span>
           <span className="text-amber-300">{lidTypeLabelMap[project.lidType]}</span>
+          {project.ledBay?.enabled && (
+            <>
+              <span className="text-slate-500">•</span>
+              <span className="text-sky-300">LED</span>
+            </>
+          )}
+          {project.keychain?.enabled && (
+            <>
+              <span className="text-slate-500">•</span>
+              <span className="text-teal-300">Chaveiro</span>
+            </>
+          )}
           <span className="text-slate-500">•</span>
           <span className="font-mono text-emerald-400">
             {liveDims.length}×{liveDims.width}×
@@ -836,6 +1079,19 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
         </button>
 
         <button
+          onClick={() => setCameraView('bottom')}
+          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+            cameraView === 'bottom'
+              ? 'bg-sky-400 text-slate-950'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+          title="Vista Inferior (Compartimento LED)"
+        >
+          <Lightbulb className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Baixo</span>
+        </button>
+
+        <button
           onClick={() => setCameraView('name')}
           className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
             cameraView === 'name'
@@ -849,6 +1105,18 @@ export const PencilCaseViewer3D: React.FC<PencilCaseViewer3DProps> = ({
         </button>
 
         <div className="w-px h-5 bg-slate-700 mx-0.5" />
+
+        <button
+          onClick={() => setShowDimensions((v) => !v)}
+          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+            showDimensions
+              ? 'bg-emerald-500 text-slate-950'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+          title="Mostrar/Ocultar Medidas (Cotas)"
+        >
+          <Ruler className="w-3.5 h-3.5" />
+        </button>
 
         <button
           onClick={() => setWireframe((v) => !v)}

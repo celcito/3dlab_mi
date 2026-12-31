@@ -256,10 +256,18 @@ export async function exportPencilCaseTo3MF(project: PencilCaseProject): Promise
     built.lidType === 'slide'
       ? `\n  <metadata name="SlideToleranceMM">${exportProject.dimensions.lidClearance.toFixed(2)}</metadata>\n  <metadata name="PrintOrientation">Sem suportes - base e tampa apoiadas em Z=0</metadata>`
       : '';
+  const ledMeta =
+    exportProject.ledBay?.enabled
+      ? `\n  <metadata name="LedBay">enabled shape=${exportProject.ledBay.shape} size=${exportProject.ledBay.length}x${exportProject.ledBay.shape === 'round' ? exportProject.ledBay.length : exportProject.ledBay.width}x${exportProject.ledBay.depth}mm tol=${exportProject.ledBay.clearance.toFixed(2)}mm pos=${exportProject.ledBay.position}</metadata>`
+      : '';
+  const keychainMeta =
+    exportProject.keychain?.enabled
+      ? `\n  <metadata name="Keychain">enabled side=${exportProject.keychain.side} posY=${exportProject.keychain.posY} mount=${exportProject.keychain.mountHeight} style=${exportProject.keychain.style} hole=${exportProject.keychain.holeDiameter.toFixed(1)}mm rim=${exportProject.keychain.rimThickness.toFixed(1)}mm thickness=${exportProject.keychain.thickness.toFixed(1)}mm</metadata>`
+      : '';
   const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="pt-BR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">
   <metadata name="Title">${titleSafe}</metadata>
-  <metadata name="Designer">Studio 3D - Configurador de Estojo Infantil</metadata>${mechanismMeta}${slideMeta}
+  <metadata name="Designer">Studio 3D - Configurador de Estojo Infantil</metadata>${mechanismMeta}${slideMeta}${ledMeta}${keychainMeta}
   <resources>
     <basematerials id="1">
         ${baseMaterialsXml}

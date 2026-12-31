@@ -1,4 +1,5 @@
 import { PencilCaseProject, SavedPencilCaseEntry } from '../types/pencilCase';
+import { DEFAULT_KEYCHAIN, DEFAULT_LED_BAY } from '../data/pencilCasePresets';
 
 const STORAGE_KEY = 'studio3d_pencil_case_saved_v1';
 
@@ -9,15 +10,24 @@ export function loadSavedPencilCases(): SavedPencilCaseEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is SavedPencilCaseEntry =>
-        item &&
-        typeof item.id === 'string' &&
-        typeof item.name === 'string' &&
-        typeof item.updatedAt === 'number' &&
-        item.project &&
-        typeof item.project === 'object'
-    );
+    return parsed
+      .filter(
+        (item): item is SavedPencilCaseEntry =>
+          item &&
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.updatedAt === 'number' &&
+          item.project &&
+          typeof item.project === 'object'
+      )
+      .map((item) => ({
+        ...item,
+        project: {
+          ...item.project,
+          ledBay: { ...DEFAULT_LED_BAY, ...(item.project.ledBay || {}) },
+          keychain: { ...DEFAULT_KEYCHAIN, ...(item.project.keychain || {}) },
+        },
+      }));
   } catch {
     return [];
   }
@@ -91,6 +101,16 @@ export function loadLastPencilCaseSession(
       lidIcon: { ...fallback.lidIcon, ...(parsed.lidIcon || {}) },
       colors: { ...fallback.colors, ...(parsed.colors || {}) },
       svg: { ...fallback.svg, ...(parsed.svg || {}) },
+      ledBay: {
+        ...DEFAULT_LED_BAY,
+        ...(fallback.ledBay || {}),
+        ...(parsed.ledBay || {}),
+      },
+      keychain: {
+        ...DEFAULT_KEYCHAIN,
+        ...(fallback.keychain || {}),
+        ...(parsed.keychain || {}),
+      },
     };
     if (merged.shapeMode === 'name_contour' && merged.lidType === 'slide') {
       merged.lidType = 'snap';
