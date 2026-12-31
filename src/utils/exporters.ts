@@ -35,6 +35,9 @@ function extractMeshData(mesh: THREE.Mesh): { vertices: [number, number, number]
     triangles.push([idx, idx + 1, idx + 2]);
   }
 
+  if (nonIndexed !== geo) nonIndexed.dispose();
+  geo.dispose();
+
   return { vertices, triangles };
 }
 
@@ -187,7 +190,7 @@ export function exportToSTL(project: OpenerProject): Blob {
 
   const meshes: THREE.Mesh[] = [];
   buildResult.group.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh) {
+    if ((child as THREE.Mesh).isMesh && child.visible && !child.userData?.isHelper) {
       meshes.push(child as THREE.Mesh);
     }
   });

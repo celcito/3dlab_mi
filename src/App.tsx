@@ -1,19 +1,33 @@
 import React, { useState, useEffect } from 'react';
 import { OpenerProject } from './types';
+import { PencilCaseProject } from './types/pencilCase';
 import { ART_PRESETS, DEFAULT_BODY_COLOR } from './data/presets';
+import { DEFAULT_PENCIL_CASE_PROJECT } from './data/pencilCasePresets';
 import { Viewer3D } from './components/Viewer3D';
 import { SidebarControls } from './components/SidebarControls';
-import { Header } from './components/Header';
+import { Header, StudioPage } from './components/Header';
 import { SvgConverterModal } from './components/SvgConverterModal';
 import { HelpModal } from './components/HelpModal';
 import { ModelingStudio } from './components/modeling/ModelingStudio';
+import { PencilCaseStudio } from './components/pencilCase/PencilCaseStudio';
 import { exportTo3MF, exportToSTL, triggerDownload } from './utils/exporters';
-import { Check, AlertCircle } from 'lucide-react';
+import {
+  exportPencilCaseTo3MF,
+  exportPencilCaseToSTL,
+} from './utils/pencilCaseExporters';
+import {
+  loadLastPencilCaseSession,
+  saveLastPencilCaseSession,
+} from './utils/pencilCaseStorage';
+import { Check } from 'lucide-react';
 
 // Read current page from URL hash
-const getPageFromHash = (): 'opener' | 'modeler' => {
+const getPageFromHash = (): StudioPage => {
   if (typeof window === 'undefined') return 'opener';
   const hash = window.location.hash.toLowerCase();
+  if (hash.includes('estojo') || hash.includes('pencil')) {
+    return 'pencil_case';
+  }
   if (hash.includes('modelador') || hash.includes('modeler')) {
     return 'modeler';
   }
@@ -21,7 +35,18 @@ const getPageFromHash = (): 'opener' | 'modeler' => {
 };
 
 export default function App() {
-  const [activeMode, setActiveMode] = useState<'opener' | 'modeler'>(getPageFromHash);
+  const [activeMode, setActiveMode] = useState<StudioPage>(getPageFromHash);
+  const [pencilCaseProject, setPencilCaseProject] = useState<PencilCaseProject>(() =>
+    loadLastPencilCaseSession(DEFAULT_PENCIL_CASE_PROJECT)
+  );
+
+  // Auto-persist working pencil case configuration locally
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveLastPencilCaseSession(pencilCaseProject);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [pencilCaseProject]);
 
   // Sync with browser URL hash change (back/forward navigation and direct links)
   useEffect(() => {
@@ -37,15 +62,22 @@ export default function App() {
   // Update document title and sync hash when page changes
   useEffect(() => {
     if (activeMode === 'modeler') {
-      document.title = 'Página 2: Modelador 3D CAD & Booleanas | Studio 3D';
+      document.title = 'Modelador 3D CAD & Booleanas | Studio 3D';
+    } else if (activeMode === 'pencil_case') {
+      document.title = 'Configurador de Estojo Infantil 3D | Studio 3D';
     } else {
-      document.title = 'Página 1: Gerador de Abridor de Latas 3D | Studio 3D';
+      document.title = 'Gerador de Abridor de Latas 3D | Studio 3D';
     }
   }, [activeMode]);
 
-  const navigateTo = (page: 'opener' | 'modeler') => {
+  const navigateTo = (page: StudioPage) => {
     setActiveMode(page);
-    window.location.hash = page === 'modeler' ? '/modelador' : '/abridor';
+    window.location.hash =
+      page === 'modeler'
+        ? '/modelador'
+        : page === 'pencil_case'
+          ? '/estojo'
+          : '/abridor';
   };
 
   // Default project matching exact user prompt specifications
@@ -142,6 +174,40 @@ export default function App() {
     }
   };
 
+  // Export Pencil Case STL
+  const handleExportPencilCaseSTL = (part: 'all' | 'base' | 'lid') => {
+    try {
+      const safeName = (pencilCaseProject.name.text || 'estojo')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
+      const blob = exportPencilCaseToSTL(pencilCaseProject, part);
+      const suffix = part === 'base' ? 'base' : part === 'lid' ? 'tampa' : 'completo';
+      triggerDownload(blob, `Estojo_Infantil_${safeName}_${suffix}.stl`);
+      showToast(`STL do estojo (${suffix}) exportado com sucesso!`);
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao exportar STL do estojo.');
+    }
+  };
+
+  // Export Pencil Case multicolor 3MF
+  const handleExportPencilCase3MF = async () => {
+    try {
+      setIsExporting(true);
+      const safeName = (pencilCaseProject.name.text || 'estojo')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
+      const blob = await exportPencilCaseTo3MF(pencilCaseProject);
+      triggerDownload(blob, `Estojo_Infantil_${safeName}_multicolor.3mf`);
+      showToast('Arquivo .3MF multicolor do estojo exportado com sucesso!');
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao exportar 3MF do estojo.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   // Apply SVG Converter result
   const handleApplySvg = (svgContent: string, reinforcedThickness: number) => {
     setProject(prev => ({
@@ -163,8 +229,14 @@ export default function App() {
         project={project}
         activeMode={activeMode}
         onNavigate={navigateTo}
-        onDownload3MF={handleDownload3MF}
-        onDownloadSTL={handleDownloadSTL}
+        onDownload3MF={
+          activeMode === 'pencil_case' ? handleExportPencilCase3MF : handleDownload3MF
+        }
+        onDownloadSTL={
+          activeMode === 'pencil_case'
+            ? () => handleExportPencilCaseSTL('all')
+            : handleDownloadSTL
+        }
         isExporting={isExporting}
         onOpenHelp={() => setIsHelpModalOpen(true)}
       />
@@ -176,6 +248,16 @@ export default function App() {
             project={project}
             onUpdateProject={setProject}
             onSwitchToOpenerStudio={() => navigateTo('opener')}
+          />
+        </div>
+      ) : activeMode === 'pencil_case' ? (
+        <div className="flex-1 overflow-hidden">
+          <PencilCaseStudio
+            project={pencilCaseProject}
+            setProject={setPencilCaseProject}
+            onExportSTL={handleExportPencilCaseSTL}
+            onExport3MF={handleExportPencilCase3MF}
+            isExporting={isExporting}
           />
         </div>
       ) : (

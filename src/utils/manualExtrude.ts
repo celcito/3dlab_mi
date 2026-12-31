@@ -684,6 +684,9 @@ export function applyManualFaceExtrude(
       ...baseObj,
       id: resultId,
       name: `${baseObj.name}_${operation === 'cut' ? 'Corte' : 'Extrusão'}_${absDist}mm`,
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
       dimensions: {
         width: metrics.width,
         depth: metrics.depth,

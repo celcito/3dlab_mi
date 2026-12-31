@@ -1042,12 +1042,40 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     <span>📐 Chanfro pra Dentro da Peça</span>
                   </span>
                   <span className="font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/60 text-[10px]">
-                    Corte CSG 45°
+                    Corte CSG {project.slot.chamferAngle ?? 45}°
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-snug">
                   O recorte penetra o corpo sólido com chanfro inclinado para formar a garra de engate e rampa de alavanca com impressão 3D perfeita.
                 </p>
+
+                {/* Tipo de Perfil do Chanfro */}
+                <div>
+                  <span className="text-[11px] text-slate-300 block mb-1.5">Perfil do Chanfro Interno:</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'inward_hook', label: 'Gancho' },
+                      { id: 'wedge_ramp', label: 'Cunha' },
+                      { id: 'double_bevel', label: 'Duplo' }
+                    ].map((ct) => (
+                      <button
+                        key={ct.id}
+                        type="button"
+                        onClick={() => setProject(prev => ({
+                          ...prev,
+                          slot: { ...prev.slot, chamferType: ct.id as any }
+                        }))}
+                        className={`py-1.5 px-1 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer ${
+                          (project.slot.chamferType ?? 'inward_hook') === ct.id
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold'
+                            : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {ct.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 {/* Profundidade do Chanfro */}
                 <div>

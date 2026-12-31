@@ -155,6 +155,10 @@ export const ModelingStudio: React.FC<ModelingStudioProps> = ({
   const [shadingMode, setShadingMode] = useState<ViewportShadingMode>('solid');
   const [cameraView, setCameraView] = useState<OrthoCameraView>('isometric');
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const autoRotateRef = useRef(autoRotate);
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [snapGrid, setSnapGrid] = useState<number>(1); // 0, 1mm, 5mm
 
@@ -275,7 +279,7 @@ export const ModelingStudio: React.FC<ModelingStudioProps> = ({
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
 
-      if (autoRotate) {
+      if (autoRotateRef.current) {
         orbitAngleRef.current.theta += 0.006;
       }
 

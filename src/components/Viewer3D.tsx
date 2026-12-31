@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OpenerProject } from '../types';
 import { buildOpener3DModel, getSlotEffectiveAngle } from '../utils/geometryBuilder';
 import { 
@@ -52,7 +53,12 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
   // Camera orbit state
   const isDraggingRef = useRef(false);
   const prevMousePosRef = useRef({ x: 0, y: 0 });
-  const orbitAngleRef = useRef({ theta: 0.6, phi: 0.95, radius: 140 });
+  const orbitAngleRef = useRef({ theta: 0.55, phi: 0.92, radius: 135 });
+  const autoRotateRef = useRef(autoRotate);
+
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
 
   // Initialize Scene & Renderer
   useEffect(() => {
@@ -80,6 +86,14 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.localClippingEnabled = true;
     rendererRef.current = renderer;
+
+    // Studio environment reflection for crisp metallic/plastic PBR shading
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
     // Clipping plane for layer slicer
     const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 10);
@@ -163,19 +177,19 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
     const animate = () => {
       animId = requestAnimationFrame(animate);
 
-      if (autoRotate) {
+      if (autoRotateRef.current) {
         orbitAngleRef.current.theta += 0.008;
       }
 
-      // Update camera position from spherical coordinates
+      // True Z-up spherical coordinates (print bed lies on XY plane, +Z is up)
       const { theta, phi, radius } = orbitAngleRef.current;
-      const clampedPhi = Math.max(0.1, Math.min(Math.PI / 2 + 0.1, phi));
+      const clampedPhi = Math.max(0.04, Math.min(Math.PI / 2 - 0.02, phi));
       orbitAngleRef.current.phi = clampedPhi;
 
       camera.position.x = radius * Math.sin(clampedPhi) * Math.sin(theta);
-      camera.position.y = -radius * Math.cos(clampedPhi);
-      camera.position.z = radius * Math.sin(clampedPhi) * Math.cos(theta);
-      camera.lookAt(0, 0, 5);
+      camera.position.y = -radius * Math.sin(clampedPhi) * Math.cos(theta);
+      camera.position.z = radius * Math.cos(clampedPhi);
+      camera.lookAt(0, 0, 3.5);
 
       renderer.render(scene, camera);
     };
@@ -184,6 +198,7 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
+      envTarget.dispose();
       renderer.dispose();
     };
   }, []);
@@ -215,7 +230,9 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
       if ((c as THREE.Mesh).isMesh) {
         const mat = (c as THREE.Mesh).material as THREE.MeshStandardMaterial;
         mat.wireframe = wireframe;
-        mat.clippingPlanes = [clipPlaneRef.current!];
+        if (clipPlaneRef.current) {
+          mat.clippingPlanes = [clipPlaneRef.current];
+        }
         mat.clipShadows = true;
       }
     });
@@ -241,15 +258,15 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
   // Sync with Camera View Prop
   useEffect(() => {
     if (cameraView === 'iso') {
-      orbitAngleRef.current = { theta: 0.6, phi: 0.95, radius: 140 };
+      orbitAngleRef.current = { theta: 0.55, phi: 0.92, radius: 135 };
     } else if (cameraView === 'top') {
-      orbitAngleRef.current = { theta: 0.001, phi: 0.05, radius: 130 };
+      orbitAngleRef.current = { theta: 0.0001, phi: 0.04, radius: 135 };
     } else if (cameraView === 'side') {
-      orbitAngleRef.current = { theta: Math.PI / 2, phi: Math.PI / 2 - 0.05, radius: 130 };
+      orbitAngleRef.current = { theta: Math.PI / 2, phi: 1.32, radius: 125 };
     } else if (cameraView === 'slot') {
       const effectiveAngle = getSlotEffectiveAngle(project.slot, project.keychain);
       const slotRad = (effectiveAngle * Math.PI) / 180;
-      orbitAngleRef.current = { theta: slotRad + Math.PI, phi: 1.1, radius: 95 };
+      orbitAngleRef.current = { theta: slotRad, phi: 1.28, radius: 80 };
     }
   }, [cameraView, project.slot, project.keychain]);
 
@@ -260,6 +277,15 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
 
     if (canSimulationGroupRef.current) {
       scene.remove(canSimulationGroupRef.current);
+      canSimulationGroupRef.current.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          (child as THREE.Mesh).geometry.dispose();
+          const mat = (child as THREE.Mesh).material;
+          if (Array.isArray(mat)) mat.forEach(m => m.dispose());
+          else mat.dispose();
+        }
+      });
+      canSimulationGroupRef.current = null;
     }
 
     if (showCanSimulation) {
@@ -308,15 +334,15 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
     setCameraView(view);
     setAutoRotate(false);
     if (view === 'iso') {
-      orbitAngleRef.current = { theta: 0.6, phi: 0.95, radius: 140 };
+      orbitAngleRef.current = { theta: 0.55, phi: 0.92, radius: 135 };
     } else if (view === 'top') {
-      orbitAngleRef.current = { theta: 0.001, phi: 0.05, radius: 130 };
+      orbitAngleRef.current = { theta: 0.0001, phi: 0.04, radius: 135 };
     } else if (view === 'side') {
-      orbitAngleRef.current = { theta: Math.PI / 2, phi: Math.PI / 2 - 0.05, radius: 130 };
+      orbitAngleRef.current = { theta: Math.PI / 2, phi: 1.32, radius: 125 };
     } else if (view === 'slot') {
       const effectiveAngle = getSlotEffectiveAngle(project.slot, project.keychain);
       const slotRad = (effectiveAngle * Math.PI) / 180;
-      orbitAngleRef.current = { theta: slotRad + Math.PI, phi: 1.1, radius: 95 };
+      orbitAngleRef.current = { theta: slotRad, phi: 1.28, radius: 80 };
     }
   };
 
@@ -333,8 +359,8 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
     const deltaY = e.clientY - prevMousePosRef.current.y;
     prevMousePosRef.current = { x: e.clientX, y: e.clientY };
 
-    orbitAngleRef.current.theta += deltaX * 0.008;
-    orbitAngleRef.current.phi += deltaY * 0.008;
+    orbitAngleRef.current.theta -= deltaX * 0.008;
+    orbitAngleRef.current.phi -= deltaY * 0.008;
     setAutoRotate(false);
   };
 
@@ -370,7 +396,7 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
       {/* Top Floating Overlay Controls */}
       <div className="relative z-10 p-4 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
         {/* View Angles */}
-        <div className="flex items-center bg-slate-950/80 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-lg pointer-events-auto">
+        <div className="flex items-center bg-slate-950/90 p-1 rounded-xl border border-slate-700/60 shadow-lg pointer-events-auto">
           <button
             id="btn-view-iso"
             onClick={() => setPresetView('iso')}
@@ -468,7 +494,7 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
       {/* Floating Caliper Dimension Annotations */}
       {showDimensions && (
         <div className="absolute top-20 left-4 z-10 pointer-events-none flex flex-col gap-2">
-          <div className="bg-slate-950/85 backdrop-blur-md px-3 py-2 rounded-xl border border-slate-800 text-slate-200 shadow-xl max-w-xs text-xs space-y-1">
+          <div className="bg-slate-950/90 px-3 py-2 rounded-xl border border-slate-800 text-slate-200 shadow-xl max-w-xs text-xs space-y-1">
             <div className="flex items-center justify-between text-emerald-400 font-bold border-b border-slate-800 pb-1">
               <span>Mecânica Calibrada</span>
               <span className="bg-emerald-950 text-emerald-300 px-1.5 py-0.5 rounded text-[10px] font-mono">
@@ -491,6 +517,16 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
               <span className="text-slate-400">Altura fenda:</span>
               <span className="font-mono text-right text-amber-400 font-bold">{project.slot.height} mm</span>
 
+              <span className="text-slate-400">Chanfro interno:</span>
+              <span className="font-mono text-right text-emerald-400 font-bold">
+                {project.slot.chamferAngle ?? 45}° ({(project.slot.chamferDepth ?? 2.2).toFixed(1)}mm)
+              </span>
+
+              <span className="text-slate-400">Posição abridor:</span>
+              <span className="font-mono text-right text-amber-300">
+                {project.slot.oppositeToRing ? 'Oposto à argola' : `${getSlotEffectiveAngle(project.slot, project.keychain)}°`}
+              </span>
+
               <span className="text-slate-400">Furo chaveiro:</span>
               <span className="font-mono text-right text-cyan-400">
                 {project.keychain.type !== 'none' ? `Ø ${project.keychain.holeDiameter} mm` : 'Sem furo'}
@@ -506,7 +542,7 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
       {/* Bottom Floating Slice & Layer Height Bar */}
       <div className="relative z-10 p-4 pointer-events-none flex flex-wrap items-end justify-between gap-4">
         {/* Layer Slice Inspector */}
-        <div className="bg-slate-950/85 backdrop-blur-md px-4 py-2.5 rounded-xl border border-slate-800 text-slate-200 shadow-xl pointer-events-auto flex items-center gap-3">
+        <div className="bg-slate-950/90 px-4 py-2.5 rounded-xl border border-slate-800 text-slate-200 shadow-xl pointer-events-auto flex items-center gap-3">
           <button
             onClick={() => setIsSlicingActive(!isSlicingActive)}
             className={`p-1.5 rounded-lg border transition-all ${
@@ -561,8 +597,8 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({
         </div>
 
         {/* Mesa de Impressão Status */}
-        <div className="bg-slate-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-2 pointer-events-none">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <div className="bg-slate-950/90 px-3 py-1.5 rounded-lg border border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-2 pointer-events-none">
+          <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
           <span>Mesa 3D: 220×220 mm • Bambu / Orca / Prusa Ready</span>
         </div>
       </div>

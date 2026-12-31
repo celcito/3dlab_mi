@@ -41,44 +41,71 @@ export function createInwardChamferCutterGeometry(
   depth: number,
   height: number,
   chamferDepth: number = 2.2,
-  lipBevel: number = 1.6
+  lipBevel: number = 1.6,
+  chamferAngle: number = 45,
+  chamferType: CanSlotSettings['chamferType'] = 'inward_hook'
 ): THREE.BufferGeometry {
+  const safeAngle = THREE.MathUtils.clamp(chamferAngle || 45, 25, 65);
+  const tanAngle = Math.tan(THREE.MathUtils.degToRad(safeAngle));
+
   const shape = new THREE.Shape();
-  const entryY = -4.0; // Starts outside perimeter to cut cleanly through the outer shell
-  const innerD = depth;
-  const hookY = Math.min(6.5, depth * 0.3); // Hook engagement point
-  const backChamferY = innerD - Math.min(4.0, depth * 0.18); // 45° internal back wall chamfer
+  const entryY = -5.0; // Starts cleanly outside perimeter (and outside body bevel)
+  const innerD = Math.max(10, depth);
+  const cDepth = THREE.MathUtils.clamp(chamferDepth, 0.8, height * 0.65);
+  const floorLift = Math.min(height * 0.25, Math.max(0.4, lipBevel * 0.45));
 
-  // Profile along Y-Z plane:
-  // 1. Start outside perimeter at base level
-  shape.moveTo(entryY, 0);
-  // 2. Outer perimeter mouth
-  shape.lineTo(0, 0);
-  // 3. Inward entry bottom chamfer ramp (rampa chanfrada pra dentro)
-  shape.lineTo(Math.min(3.0, depth * 0.14), Math.min(0.8, lipBevel * 0.5));
-  // 4. Cavity floor extending into the piece
-  shape.lineTo(backChamferY, Math.min(0.8, lipBevel * 0.5));
-  // 5. Inward 45° back wall chamfer (chanfro para dentro da peça)
-  shape.lineTo(innerD, height * 0.65);
-  // 6. Top back ceiling
-  shape.lineTo(innerD - 1.5, height);
-  // 7. Roof running towards hook
-  shape.lineTo(hookY + 2.5, height);
-  // 8. Inward pry tooth chamfer (chanfro em cunha de alavanca pra dentro)
-  const cDepth = Math.min(chamferDepth, height * 0.65);
-  shape.lineTo(hookY, height - cDepth);
-  // 9. Lead-in chamfer slope to outer mouth
-  shape.lineTo(0, height);
-  // 10. Outer entrance mouth top, extending outside
-  shape.lineTo(entryY, height);
-  shape.closePath();
+  // Horizontal runs derived directly from chamferAngle so the slider visibly shapes the cut
+  const backChamferRun = Math.min(innerD * 0.35, Math.max(1.2, (height - floorLift) / tanAngle));
+  const entryRampRun = Math.min(innerD * 0.22, Math.max(1.2, floorLift / tanAngle + 1.0));
+  const hookY = Math.min(innerD * 0.38, Math.max(4.5, innerD * 0.28));
+  const hookSlopeRun = Math.min(innerD * 0.32, Math.max(1.6, cDepth / tanAngle));
+  const backChamferY = Math.max(hookY + hookSlopeRun + 1.0, innerD - backChamferRun);
 
+  if (chamferType === 'wedge_ramp') {
+    // Progressive wedge ramp chamfer sloping inward into the piece
+    shape.moveTo(entryY, 0);
+    shape.lineTo(0, 0);
+    shape.lineTo(entryRampRun, floorLift);
+    shape.lineTo(backChamferY, floorLift);
+    shape.lineTo(innerD, height * 0.55);
+    shape.lineTo(innerD - Math.max(1.0, backChamferRun * 0.5), height);
+    shape.lineTo(0, height);
+    shape.lineTo(entryY, height);
+    shape.closePath();
+  } else if (chamferType === 'double_bevel') {
+    // Symmetrical double-bevel inward chamfer cavity (top and bottom inward chamfers)
+    const halfBevelY = Math.min(innerD * 0.22, Math.max(1.6, (height * 0.4) / tanAngle));
+    const insetZ = Math.min(height * 0.28, cDepth * 0.5);
+    shape.moveTo(entryY, 0);
+    shape.lineTo(0, 0);
+    shape.lineTo(halfBevelY, insetZ);
+    shape.lineTo(innerD - backChamferRun, insetZ);
+    shape.lineTo(innerD, height * 0.5);
+    shape.lineTo(innerD - backChamferRun, height - insetZ);
+    shape.lineTo(halfBevelY, height - insetZ);
+    shape.lineTo(0, height);
+    shape.lineTo(entryY, height);
+    shape.closePath();
+  } else {
+    // 'inward_hook': Mechanical pry-tooth latch hook with inward chamfer ramp & 45° back wall
+    shape.moveTo(entryY, 0);
+    shape.lineTo(0, 0);
+    shape.lineTo(entryRampRun, floorLift);
+    shape.lineTo(backChamferY, floorLift);
+    shape.lineTo(innerD, Math.min(height * 0.72, floorLift + (height - floorLift) * 0.62));
+    shape.lineTo(Math.max(backChamferY, innerD - backChamferRun * 0.45), height);
+    shape.lineTo(Math.min(backChamferY, hookY + hookSlopeRun), height);
+    shape.lineTo(hookY, Math.max(floorLift + 0.6, height - cDepth));
+    shape.lineTo(0, height);
+    shape.lineTo(entryY, height);
+    shape.closePath();
+  }
+
+  // Use crisp clean edges for true planar chamfers (small bevel causes CSG rounding)
   const extrudeSettings: THREE.ExtrudeGeometryOptions = {
     depth: width,
-    bevelEnabled: true,
-    bevelThickness: 0.5,
-    bevelSize: 0.5,
-    bevelSegments: 2
+    bevelEnabled: false,
+    steps: 1
   };
 
   const geom = new THREE.ExtrudeGeometry(shape, extrudeSettings);
@@ -97,6 +124,38 @@ export function createInwardChamferCutterGeometry(
   geom.applyMatrix4(mat);
   geom.computeVertexNormals();
 
+  return geom;
+}
+
+// Create a crisp top-entry chamfered mouth relief geometry so the inward chamfer is clearly visible from above and front
+export function createMouthLeadInChamferGeometry(
+  width: number,
+  height: number,
+  chamferDepth: number = 2.2,
+  chamferAngle: number = 45
+): THREE.BufferGeometry {
+  const safeAngle = THREE.MathUtils.clamp(chamferAngle || 45, 25, 65);
+  const flare = Math.min(2.6, Math.max(1.0, (chamferDepth * 0.65) / Math.tan(THREE.MathUtils.degToRad(safeAngle))));
+  const halfW = width / 2;
+  const mouthHalfW = halfW + flare;
+  const leadDepth = Math.max(2.0, flare * 1.4);
+
+  // Trapezoid in XY (local X = width, local Y = depth inward from outer edge)
+  const shape = new THREE.Shape();
+  shape.moveTo(-mouthHalfW, -5.0);
+  shape.lineTo(mouthHalfW, -5.0);
+  shape.lineTo(mouthHalfW, 0.2);
+  shape.lineTo(halfW, leadDepth);
+  shape.lineTo(-halfW, leadDepth);
+  shape.lineTo(-mouthHalfW, 0.2);
+  shape.closePath();
+
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: height,
+    bevelEnabled: false,
+    steps: 1
+  });
+  geom.computeVertexNormals();
   return geom;
 }
 
@@ -255,28 +314,49 @@ export function buildOpener3DModel(project: OpenerProject): ModelBuildResult {
 
   // Shift geometry so base is at Z = 0
   bodyGeometry.computeBoundingBox();
+  let totalBodyHeight = height + 1.2;
   if (bodyGeometry.boundingBox) {
     const minZ = bodyGeometry.boundingBox.min.z;
     bodyGeometry.translate(0, 0, -minZ);
+    bodyGeometry.computeBoundingBox();
+    if (bodyGeometry.boundingBox) {
+      totalBodyHeight = bodyGeometry.boundingBox.max.z - bodyGeometry.boundingBox.min.z;
+    }
   }
 
   // 2. Compute Opener Inward Chamfer Slot Position & Orientation
-  // The opener MUST be opposite to the ring ("ao contrário da argola") by default
+  // The opener MUST be opposite to the ring ("ao contrário da argola") when oppositeToRing is active
   const effectiveAngle = getSlotEffectiveAngle(slot, keychain);
   const slotAngleRad = (effectiveAngle * Math.PI) / 180;
   const slotW = slot.width; // 16mm
   const slotD = slot.depth; // 23mm
-  const slotH = slot.height; // 4mm
+  const slotH = Math.min(slot.height, Math.max(2.0, totalBodyHeight - 1.6)); // keep strong top/bottom floors
   const chamferDepth = slot.chamferDepth ?? 2.2;
+  const chamferAngle = slot.chamferAngle ?? 45;
+  const chamferType = slot.chamferType ?? 'inward_hook';
   const lipBevel = slot.lipBevel ?? 1.6;
 
   // Perimeter position: outer edge mouth opens to exterior and cuts INWARD into the piece
   const slotX = Math.sin(slotAngleRad) * (width * 0.49);
   const slotY = -Math.cos(slotAngleRad) * (length * 0.49);
-  const slotZ = Math.max(0.6, (height - slotH) / 2);
+  const slotZ = Math.max(0.8, (totalBodyHeight - slotH) / 2);
 
   // 3. Cut inward chamfer into the body piece using CSG Boolean Subtraction ("chanfro pra dentro da peça")
-  const cutterGeo = createInwardChamferCutterGeometry(slotW, slotD, slotH, chamferDepth, lipBevel);
+  const cutterGeo = createInwardChamferCutterGeometry(
+    slotW,
+    slotD,
+    slotH,
+    chamferDepth,
+    lipBevel,
+    chamferAngle,
+    chamferType
+  );
+  const mouthLeadGeo = createMouthLeadInChamferGeometry(
+    slotW,
+    slotH,
+    chamferDepth,
+    chamferAngle
+  );
 
   let finalBodyGeometry: THREE.BufferGeometry = bodyGeometry;
   try {
@@ -291,13 +371,25 @@ export function buildOpener3DModel(project: OpenerProject): ModelBuildResult {
     cutterBrush.rotation.set(0, 0, slotAngleRad);
     cutterBrush.updateMatrixWorld(true);
 
-    const evaluated = evaluator.evaluate(bodyBrush, cutterBrush, SUBTRACTION);
+    let evaluated = evaluator.evaluate(bodyBrush, cutterBrush, SUBTRACTION);
+
+    // Second pass: flared inward lead-in chamfer at the outer mouth edge
+    const mouthBrush = new Brush(mouthLeadGeo);
+    mouthBrush.position.set(slotX, slotY, slotZ);
+    mouthBrush.rotation.set(0, 0, slotAngleRad);
+    mouthBrush.updateMatrixWorld(true);
+
+    evaluated = evaluator.evaluate(evaluated, mouthBrush, SUBTRACTION);
+
     if (evaluated && evaluated.geometry && evaluated.geometry.attributes.position.count > 0) {
       finalBodyGeometry = evaluated.geometry;
       finalBodyGeometry.computeVertexNormals();
+      bodyGeometry.dispose();
     }
   } catch (err) {
     console.warn('CSG subtraction on body geometry bypassed:', err);
+  } finally {
+    mouthLeadGeo.dispose();
   }
 
   const bodyMaterial = new THREE.MeshStandardMaterial({
@@ -307,6 +399,7 @@ export function buildOpener3DModel(project: OpenerProject): ModelBuildResult {
   });
 
   const bodyMesh = new THREE.Mesh(finalBodyGeometry, bodyMaterial);
+  bodyMesh.name = 'body_opener_mesh';
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
   group.add(bodyMesh);
@@ -354,39 +447,31 @@ export function buildOpener3DModel(project: OpenerProject): ModelBuildResult {
     });
 
     keychainMesh = new THREE.Mesh(ringGeo, ringMat);
+    keychainMesh.name = 'keychain_ring_mesh';
     keychainMesh.position.set(rx, ry, 0);
     keychainMesh.castShadow = true;
     keychainMesh.receiveShadow = true;
     group.add(keychainMesh);
   }
 
-  // 5. Mechanical Can/Bottle Opener Indicator & Metallic Fulcrum Hook
+  // 5. Hidden Slot Reference Helper (never exported to STL/3MF)
   const slotGroup = new THREE.Group();
+  slotGroup.name = 'slot_helper_group';
   slotGroup.position.set(slotX, slotY, slotZ);
   slotGroup.rotation.z = slotAngleRad;
 
-  // Add the mechanical metallic fulcrum / latch hook catch plate inside the chamfer
-  const fulcrumGeo = new THREE.BoxGeometry(slotW * 0.82, 2.4, Math.min(1.4, chamferDepth * 0.7));
-  const fulcrumMat = new THREE.MeshStandardMaterial({
-    color: 0xE2E8F0,
-    metalness: 0.92,
-    roughness: 0.18
-  });
-  const fulcrumMesh = new THREE.Mesh(fulcrumGeo, fulcrumMat);
-  fulcrumMesh.position.set(0, Math.min(6.5, slotD * 0.3), slotH - chamferDepth * 0.5);
-  slotGroup.add(fulcrumMesh);
-
-  // Subtle interior guide mesh for slot visualizer & inspection helper
   const guideMat = new THREE.MeshStandardMaterial({
-    color: 0x1E293B,
+    color: 0xF59E0B,
     roughness: 0.35,
-    metalness: 0.7,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1
+    metalness: 0.3,
+    transparent: true,
+    opacity: 0.25,
+    depthWrite: false
   });
-  const slotMesh = new THREE.Mesh(cutterGeo.clone(), guideMat);
-  slotMesh.visible = false; // The cut is physically inside the bodyMesh; keep mesh for helper reference
+  const slotMesh = new THREE.Mesh(cutterGeo, guideMat);
+  slotMesh.name = 'slot_cutter_helper';
+  slotMesh.userData.isHelper = true;
+  slotMesh.visible = false; // The cut is physically carved inside bodyMesh; keep invisible helper for inspection
   slotGroup.add(slotMesh);
 
   group.add(slotGroup);
